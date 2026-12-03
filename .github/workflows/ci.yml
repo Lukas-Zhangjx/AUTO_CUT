@@ -25,7 +25,17 @@ jobs:
             python: "3.12"
 
     steps:
-      - uses: actions/checkout@v4
+      - name: 拉代码
+        # 这个仓库是 SHA-256 对象格式，actions/checkout 解析不了它的 ref
+        # （报 couldn't find remote ref <64 位哈希>），所以手动 fetch。
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git -c protocol.version=2 fetch -q --depth 1 origin "${GITHUB_REF}"
+          git checkout -q FETCH_HEAD
+          git log --oneline -1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
       - uses: actions/setup-python@v5
         with:
@@ -61,7 +71,17 @@ jobs:
     name: 示例项目端到端出片
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: 拉代码
+        # 这个仓库是 SHA-256 对象格式，actions/checkout 解析不了它的 ref
+        # （报 couldn't find remote ref <64 位哈希>），所以手动 fetch。
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git -c protocol.version=2 fetch -q --depth 1 origin "${GITHUB_REF}"
+          git checkout -q FETCH_HEAD
+          git log --oneline -1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
       - uses: actions/setup-python@v5
         with:
