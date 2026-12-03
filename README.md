@@ -112,6 +112,7 @@ autocut render 2026-12-supermarkt
 | 命令 | 作用 |
 | --- | --- |
 | `autocut new <名称>` | 建项目文件夹和空的 brief.txt |
+| `autocut demo <名称>` | 生成一个带合成素材的示例项目，没素材也能先试跑 |
 | `autocut projects` | 列出已有项目和各自进行到哪一步 |
 | `autocut run <项目>` | 一次跑完 ingest → analyze → script → plan → review，然后停下等确认 |
 | `autocut render <项目> [--subs burn\|none]` | 读取修改后的文稿和 EDL，出成片 |
@@ -134,6 +135,13 @@ Agent 模式用到的命令（主要由 Claude Code 调用）：
 
 想不调任何 AI 把流水线跑通（自测、排查问题），加 `--draft`：
 语义全部来自文件名描述，口播稿就是描述本身，不是正式出片路径。
+手上没素材就先：
+
+```bash
+autocut demo 试一下
+autocut run 试一下 --draft
+autocut render 试一下
+```
 
 ## 流程与产物
 
@@ -201,3 +209,15 @@ Gemini 免费档的数据可能被 Google 用于改进产品，免费额度也�
 pip install -e '.[dev]'
 pytest                       # 没装 ffmpeg 时会自动跳过端到端测试
 ```
+
+FFmpeg 只在真正出片的机器上需要。没装它时，依赖 FFmpeg 的测试会自动跳过，
+其余测试（数据契约、规则校验、filtergraph 拼装、镜头切分、质量分、API 模式重试）照常跑。
+
+### 持续集成
+
+[.github/workflows/ci.yml](.github/workflows/ci.yml) 在 Ubuntu（Python 3.11 / 3.12）
+和 macOS 上各跑一遍完整测试，那边装 FFmpeg 只要一行，所以端到端出片在 CI 里是真跑的。
+
+另有一个 `demo` job：生成合成素材 → `--draft` 跑完六步 → 出片 → 用 ffprobe 断言成片
+是 1080×1920 且带音轨，最后把 `output/` 和 `review/` 作为构建产物上传，
+可以直接下载看 CI 剪出来的那条片子。整个过程不需要任何 API key。
