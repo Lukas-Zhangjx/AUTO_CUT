@@ -5,7 +5,7 @@
     review/plan.md     — 每段用了哪些镜头、几秒到几秒，被自动修正过的段会标出来
     review/preview.mp4 — 540p 低清预览，方便手机上快速看
 
-依赖：config、paths、models、script、plan、render（借它定位代理文件）、ffmpeg。
+依赖：config、paths、models、script、plan、ingest（定位代理文件）、ffmpeg。
 """
 
 from __future__ import annotations
@@ -48,6 +48,10 @@ def review_plan_markdown(
     fixed = set(fixed_segments or [])
     spans = script_timeline(script, edl)
 
+    def cell(text: str) -> str:
+        """转义表格单元格里的竖线，否则一条竖线就把整行撑坏。"""
+        return text.replace("|", "\\|")
+
     lines = [
         f"# 排片结果：{script.title}",
         "",
@@ -61,12 +65,14 @@ def review_plan_markdown(
     for seg, (start, end) in zip(script.segments, spans, strict=True):
         edl_seg = edl.segment_by_id(seg.seg_id)
         if edl_seg is None:
-            lines.append(f"| {seg.seg_id} | – | {seg.text} | **没有排画面** | – | 需要补 |")
+            lines.append(
+                f"| {seg.seg_id} | – | {cell(seg.text)} | **没有排画面** | – | 需要补 |"
+            )
             continue
 
         cut_desc = "<br>".join(
             f"`{cut.shot_id}` {cut.in_:.1f}–{cut.out_:.1f}s"
-            f"（{_shot_label(analysis, cut.shot_id)}）"
+            f"（{cell(_shot_label(analysis, cut.shot_id))}）"
             for cut in edl_seg.cuts
         )
         drift = edl_seg.duration() - seg.est_duration
@@ -79,10 +85,10 @@ def review_plan_markdown(
         lines.append(
             f"| {seg.seg_id} "
             f"| {script_format_timecode(start)}–{script_format_timecode(end)} "
-            f"| {seg.text} "
+            f"| {cell(seg.text)} "
             f"| {cut_desc} "
             f"| {edl_seg.duration():.1f}s / {seg.est_duration:.1f}s（{drift:+.1f}s） "
-            f"| {'；'.join(note_parts) or '–'} |"
+            f"| {cell('；'.join(note_parts)) or '–'} |"
         )
 
     lines.append("")
