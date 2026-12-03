@@ -1,0 +1,201 @@
+# AutoCut
+
+把一个文件夹里的多个空镜片段，自动粗剪成一条 2 分钟以内的 9:16 竖屏视频，
+同时生成一份与画面逐段对齐的中文口播稿，供你之后自己配音。
+
+和 AutoClip 方向相反：AutoClip 把一个长视频切成多个高光片段，
+AutoCut 把多个短片段合成一条完整视频，并且**以文稿为主线来排画面**。
+
+## 两种运行模式
+
+|  | Agent 模式（默认） | API 模式 |
+| --- | --- | --- |
+| 谁当 AI | 仓库里的 Claude Code，直接看帧图、写 JSON | 程序调用云端 API：Gemini（默认）、DeepSeek、Claude |
+| 怎么启动 | 在仓库打开 Claude Code，说「剪 超市比价」 | `autocut run 超市比价` |
+| API key | 不需要，用 Claude 订阅额度 | 需要对应模型的 key |
+| 适合 | 日常出片、边剪边聊着改稿 | 无人值守、批量跑 |
+| 实际剪辑 | FFmpeg 按 `edl.json` 执行 | 同左 |
+
+两种模式共用同一套本地流水线和文件格式，剪辑都由 FFmpeg 按 `edl.json` 执行，
+区别只在谁来写决策文件。`prompts/*.md` 也共用，风格和规则只维护一份。
+
+## 装起来
+
+需要 macOS、Python 3.11+、FFmpeg。
+
+```bash
+brew install ffmpeg
+git clone https://github.com/Lukas-Zhangjx/AUTO_CUT.git
+cd AUTO_CUT
+uv venv --python 3.12 && source .venv/bin/activate   # 或 python3.12 -m venv .venv
+uv pip install -e .                                   # API 模式再加 '.[api]'
+autocut doctor                                        # 检查环境
+```
+
+API 模式还要配 key：
+
+```bash
+cp .env.example .env    # 然后填上当前 provider 需要的那一个
+```
+
+## 用起来
+
+### 1. 建项目、放素材
+
+```bash
+autocut new 2026-12-supermarkt
+```
+
+把片段放进 `clips/`，**文件名就是片段描述**：
+
+```
+projects/2026-12-supermarkt/
+├── brief.txt            # 可选：主题、想讲的点、段子、目标时长
+└── clips/
+    ├── 01_Lidl门口_推车进门.mp4
+    ├── 02_黄油货架_价格牌特写.mov
+    ├── 03_Aldi同款黄油_对比.mp4
+    └── 收银台排队.mp4   # 没有序号也可以
+```
+
+文件名规则：`[序号_]描述.扩展名`。序号可选，有序号时作为"建议顺序"传给 AI，
+但 AI 可以调整。描述用中文写，下划线或空格分隔关键词。
+支持 mp4、mov、m4v（含 iPhone 的 HEVC 和 HDR 素材）。
+
+`brief.txt` 全部字段可选，自由文本即可：
+
+```
+主题：德国超市一周比价，Lidl vs Aldi
+想讲的点：黄油差了 30 分；收银员语速特别快
+风格：何广智式自嘲
+目标时长：60 秒
+```
+
+### 2. 剪
+
+**Agent 模式**：在仓库里打开 Claude Code，说
+
+> 剪 2026-12-supermarkt
+
+它会按 [CLAUDE.md](CLAUDE.md) 走完六步，到审稿那一步停下等你确认。
+说「自动剪 XX」则跳过确认直接出片。
+
+**API 模式**：
+
+```bash
+autocut run 2026-12-supermarkt --provider gemini
+```
+
+### 3. 确认与出片
+
+流程会在审稿处暂停，产出三样东西：
+
+- `review/script.md` — 带时间码的口播稿，**直接改里面的文字即可**，段号 `[n]` 不要动
+- `review/plan.md` — 每段用了哪些镜头、几秒到几秒，被自动修正过的段会标出来
+- `review/preview.mp4` — 540p 低清预览，方便手机上快速看
+
+改完运行：
+
+```bash
+autocut render 2026-12-supermarkt
+```
+
+产物都在 `output/` 下：`rough_cut.mp4`（1080×1920）、`script.md`、`script.srt`、`edl.json`。
+
+改了文字后 render 会重新估算该段时长；和画面差超过 0.5 秒会提示你运行
+`autocut plan <项目> --only <段号>` 重排这一段。
+
+## 命令
+
+| 命令 | 作用 |
+| --- | --- |
+| `autocut new <名称>` | 建项目文件夹和空的 brief.txt |
+| `autocut projects` | 列出已有项目和各自进行到哪一步 |
+| `autocut run <项目>` | 一次跑完 ingest → analyze → script → plan → review，然后停下等确认 |
+| `autocut render <项目> [--subs burn\|none]` | 读取修改后的文稿和 EDL，出成片 |
+| `autocut script <项目> [--style 自嘲]` | 只重写文稿（不重新看图） |
+| `autocut plan <项目> [--only 3]` | 重排全部或某一段的画面 |
+| `autocut analyze <项目> [--force]` | 重新分析素材 |
+| `autocut doctor` | 检查运行环境 |
+
+Agent 模式用到的命令（主要由 Claude Code 调用）：
+
+| 命令 | 作用 |
+| --- | --- |
+| `autocut prepare <项目>` | 本地处理素材并生成 `work/tasks/` 任务文件 |
+| `autocut schema <analysis\|script\|edl>` | 打印对应文件的 JSON Schema |
+| `autocut validate <analysis\|script\|edl> <项目>` | 校验 Claude 写的文件，输出可读的错误列表 |
+| `autocut review <项目>` | 生成审稿文件和低清预览 |
+| `autocut render <项目>` | 出片，与 API 模式共用 |
+
+各步骤也能单独运行。每步开始前检查上一步的产物是否存在，缺了就提示先跑哪一步。
+
+想不调任何 AI 把流水线跑通（自测、排查问题），加 `--draft`：
+语义全部来自文件名描述，口播稿就是描述本身，不是正式出片路径。
+
+## 流程与产物
+
+```
+ingest → analyze → script → plan → review ⏸ → render
+```
+
+前四步的结果都会落盘并缓存，所以改稿、重排不会重新付费看图。
+
+```
+projects/2026-12-supermarkt/
+├── brief.txt
+├── clips/
+├── cache/        # proxy/、frames/、分析缓存
+├── work/         # ingest.json、analysis.json、script.json、edl.json、tasks/
+├── review/       # script.md、plan.md、preview.mp4
+├── logs/         # usage.jsonl（API 模式的 token 用量）
+└── output/       # rough_cut.mp4、script.md、script.srt、edl.json
+```
+
+## 配置
+
+默认值在仓库根目录的 [config.toml](config.toml)，项目文件夹内放同名文件可以覆盖，
+命令行参数再覆盖它。常用的几项：
+
+```toml
+[run]
+mode = "agent"                # agent | api
+projects_dir = "./projects"   # 可改成仓库外的路径，如 "~/Movies/AutoCut"
+
+[script]
+target_duration = 60          # 目标时长（秒），上限 120
+chars_per_sec = 4.0           # 中文朗读速度估算
+style = "default"             # default | 自嘲 | 逻辑喜剧
+
+[render]
+subtitles = "burn"            # burn = 烧进画面 | none = 不加；两种都会输出 script.srt
+
+[llm]
+default = "gemini"            # 仅 API 模式
+```
+
+口播稿风格放在 `prompts/styles/` 下，每种风格一个文件，加新风格就加文件。
+
+## 成本控制（API 模式）
+
+- 关键帧先缩到短边 768px 再上传，每个镜头最多 3 帧（Agent 模式只给 Claude 看 2 张）
+- 每个片段的分析结果按「文件内容 hash + prompt 版本 + 模型名」缓存，
+  重跑时只分析新增或改过的片段，改稿、改剪辑表都不需要重新看图
+- 每次调用都把 token 用量写进 `logs/usage.jsonl`，CLI 结束时打印本次花费估算
+- 遇到 429 按服务端给的等待时间退避重试；免费额度用完就提示切换 provider，不静默失败
+
+Gemini 免费档的数据可能被 Google 用于改进产品，免费额度也可能调整。
+
+## 还没有的
+
+配音（TTS 或声音克隆）、BGM 卡点、图形界面。v1 已经把文稿按段落对齐到画面，
+之后自己录音回填或接 TTS 都能直接接上。
+
+## 开发
+
+规范见 [CLAUDE.md](CLAUDE.md) 第二部分：分支、命名、解耦、注释、超时、commit 格式。
+
+```bash
+uv pip install -e '.[dev]'
+pytest                       # 没装 ffmpeg 时会自动跳过端到端测试
+```
