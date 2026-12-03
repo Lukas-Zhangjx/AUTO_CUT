@@ -21,7 +21,15 @@ from .ingest import ingest_load, ingest_run
 from .llm import llm_get_provider
 from .llm.base import ImagePart, LlmProvider, Usage
 from .llm.usage import usage_append, usage_summary
-from .models import Analysis, Edl, IngestManifest, Script, ShotTask, models_dump_json
+from .models import (
+    Analysis,
+    Edl,
+    IngestManifest,
+    Script,
+    ShotTask,
+    models_dump_json,
+    models_load_json,
+)
 from .paths import ProjectPaths
 from .plan import (
     PlanIssue,
@@ -29,6 +37,7 @@ from .plan import (
     plan_context,
     plan_draft,
     plan_issues_text,
+    plan_load,
     plan_save,
     plan_validate,
 )
@@ -246,8 +255,6 @@ def pipeline_script_api(
     返回：Script，同时写入 work/script.json
     抛出：PipelineError、LlmError
     """
-    from .models import models_load_json
-
     if not project.analysis_json.is_file():
         raise PipelineError(
             f"缺少 {project.analysis_json.name}，请先运行：autocut analyze {project.root.name}"
@@ -292,9 +299,6 @@ def pipeline_plan_api(
     返回：(Edl, 仍未解决的问题, 被自动修正的段号)
     抛出：PipelineError、LlmError
     """
-    from .models import models_load_json
-    from .plan import plan_load
-
     if not project.analysis_json.is_file():
         raise PipelineError(f"缺少 {project.analysis_json.name}，请先跑 analyze")
     analysis = models_load_json(Analysis, project.analysis_json)
