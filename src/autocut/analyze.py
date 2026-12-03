@@ -71,12 +71,21 @@ def _detect_cuts(proxy: Path, cfg: AnalyzeConfig, duration: float) -> list[tuple
     except Exception as exc:  # PySceneDetect 的异常类型不稳定，统一降级为整段
         raise AnalyzeError(f"镜头切分失败 {proxy.name}：{exc}") from exc
 
-    spans = [(float(s.get_seconds()), float(e.get_seconds())) for s, e in scenes]
+    spans = [(_timecode_seconds(s), _timecode_seconds(e)) for s, e in scenes]
     if not spans:
         # 空镜素材常常整段没有切点，这是正常情况，不是错误
         return [(0.0, duration)]
 
     return _merge_short_spans(spans, cfg.min_shot_len, duration)
+
+
+def _timecode_seconds(timecode: Any) -> float:
+    """把 PySceneDetect 的 FrameTimecode 转成秒。
+
+    0.7 起 get_seconds() 被 seconds 属性取代，这里兼容两种版本。
+    """
+    value = getattr(timecode, "seconds", None)
+    return float(value) if value is not None else float(timecode.get_seconds())
 
 
 def _merge_short_spans(
