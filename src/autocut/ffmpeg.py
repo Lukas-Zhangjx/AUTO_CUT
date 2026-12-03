@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -31,9 +32,51 @@ _DRAWTEXT_FONTS = (
 )
 
 
+# ffmpeg -filters 的结果缓存：进程内只问一次
+_available_filter_names: set[str] | None = None
+
+
 def _find_drawtext_font() -> str | None:
     """返回第一个存在的字体文件路径，都找不到时返回 None。"""
     return next((p for p in _DRAWTEXT_FONTS if Path(p).is_file()), None)
+
+
+def _parse_filter_names(text: str) -> set[str]:
+    """从 `ffmpeg -filters` 的输出里抠出滤镜名。
+
+    每行形如 " ..C drawtext          V->V       Draw text on top of video frames."
+    开头是标志位，第二列才是名字。
+
+    参数：
+        text: ffmpeg -filters 的 stdout
+    返回：滤镜名集合
+    """
+    names: set[str] = set()
+    for line in text.splitlines():
+        match = re.match(r"^\s*[A-Z.]{3,}\s+(\w+)\s", line)
+        if match:
+            names.add(match.group(1))
+    return names
+
+
+def ffmpeg_has_filter(name: str) -> bool:
+    """当前这份 ffmpeg 支持某个滤镜吗。
+
+    各发行版的编译选项不一样（Homebrew 的 ffmpeg 9.1 就没有 drawtext），
+    用可选滤镜前先问一声，别直接让命令失败。
+
+    参数：
+        name: 滤镜名
+    返回：支持与否；问不出来时按「不支持」处理
+    """
+    global _available_filter_names
+    if _available_filter_names is None:
+        try:
+            proc = _run(["ffmpeg", "-hide_banner", "-filters"], 30, "列出 ffmpeg 滤镜")
+            _available_filter_names = _parse_filter_names(proc.stdout)
+        except FFmpegError:
+            _available_filter_names = set()
+    return name in _available_filter_names
 
 
 class FFmpegError(RuntimeError):
@@ -536,8 +579,9 @@ def ffmpeg_make_test_clip(
     if with_audio:
         cmd += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={duration}"]
 
+    # 画面上的编号只是方便肉眼分辨顺序，没有 drawtext 或没有字体就不画
     font = _find_drawtext_font()
-    if font is not None and label:
+    if font is not None and label and ffmpeg_has_filter("drawtext"):
         cmd += [
             "-vf",
             f"drawtext=fontfile={font}:text='{label}':fontsize={max(height // 12, 24)}:"

@@ -230,3 +230,28 @@ def test_unknown_shot_is_rejected(tmp_path) -> None:
 
     with pytest.raises(FFmpegError, match="找不到"):
         _build_render_graph(_edl([("nope", 1.0, 3.0)]), {}, RenderConfig())
+
+
+# --------------------------------------------------------------------------
+# 滤镜可用性
+# --------------------------------------------------------------------------
+
+
+def test_parse_filter_names() -> None:
+    from autocut.ffmpeg import _parse_filter_names
+
+    sample = """Filters:
+  T.. = Timeline support
+ ... afade             A->A       Fade in/out input audio.
+ ..C drawtext          V->V       Draw text on top of video frames.
+ TSC xfade             VV->V      Cross fade one video with another video.
+"""
+    names = _parse_filter_names(sample)
+    assert {"afade", "drawtext", "xfade"} <= names
+    assert "Filters" not in names
+
+
+def test_parse_filter_names_on_empty_output() -> None:
+    from autocut.ffmpeg import _parse_filter_names
+
+    assert _parse_filter_names("") == set()
