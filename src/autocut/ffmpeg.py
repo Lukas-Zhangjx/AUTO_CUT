@@ -49,7 +49,7 @@ def _parse_filter_names(text: str) -> set[str]:
     开头是标志位，第二列才是名字。
 
     参数：
-        text: ffmpeg -filters 的 stdout
+        text: ffmpeg -filters 的输出
     返回：滤镜名集合
     """
     names: set[str] = set()
@@ -66,17 +66,30 @@ def ffmpeg_has_filter(name: str) -> bool:
     各发行版的编译选项不一样（Homebrew 的 ffmpeg 9.1 就没有 drawtext），
     用可选滤镜前先问一声，别直接让命令失败。
 
+    问不出来时（列表读空、命令起不来）一律回答「支持」：
+    这种情况下让 ffmpeg 自己报错，比误判成不支持、悄悄少做一件事要好。
+
     参数：
         name: 滤镜名
-    返回：支持与否；问不出来时按「不支持」处理
+    返回：支持与否
     """
     global _available_filter_names
     if _available_filter_names is None:
         try:
-            proc = _run(["ffmpeg", "-hide_banner", "-filters"], 30, "列出 ffmpeg 滤镜")
-            _available_filter_names = _parse_filter_names(proc.stdout)
-        except FFmpegError:
+            proc = subprocess.run(
+                ["ffmpeg", "-hide_banner", "-filters"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            # 不同版本把这个列表写到 stdout 或 stderr，两边都收
+            _available_filter_names = _parse_filter_names(f"{proc.stdout}\n{proc.stderr}")
+        except (OSError, subprocess.SubprocessError):
             _available_filter_names = set()
+
+    if not _available_filter_names:
+        return True
     return name in _available_filter_names
 
 

@@ -255,3 +255,19 @@ def test_parse_filter_names_on_empty_output() -> None:
     from autocut.ffmpeg import _parse_filter_names
 
     assert _parse_filter_names("") == set()
+
+
+def test_unknown_filter_list_is_treated_as_supported(monkeypatch: pytest.MonkeyPatch) -> None:
+    import autocut.ffmpeg as mod
+
+    # 问不出来时宁可认为支持，让 ffmpeg 自己报错，也不要悄悄少烧一层字幕
+    monkeypatch.setattr(mod, "_available_filter_names", set())
+    assert mod.ffmpeg_has_filter("ass") is True
+
+
+def test_known_filter_list_is_trusted(monkeypatch: pytest.MonkeyPatch) -> None:
+    import autocut.ffmpeg as mod
+
+    monkeypatch.setattr(mod, "_available_filter_names", {"ass", "xfade"})
+    assert mod.ffmpeg_has_filter("ass") is True
+    assert mod.ffmpeg_has_filter("drawtext") is False
