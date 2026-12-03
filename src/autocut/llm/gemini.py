@@ -37,8 +37,7 @@ class GeminiProvider(LlmProvider):
             from google import genai
         except ImportError as exc:
             raise LlmError(
-                "没装 Gemini SDK。请运行：uv pip install 'autocut[gemini]' "
-                "（或 pip install google-genai）"
+                "没装 Gemini SDK。请运行：pip install -e '.[gemini]'"
             ) from exc
 
         self._client = genai.Client(api_key=self._api_key)

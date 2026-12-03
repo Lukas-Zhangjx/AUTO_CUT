@@ -37,8 +37,7 @@ class DeepSeekProvider(LlmProvider):
             from openai import OpenAI
         except ImportError as exc:
             raise LlmError(
-                "没装 OpenAI 兼容 SDK。请运行：uv pip install 'autocut[deepseek]' "
-                "（或 pip install openai）"
+                "没装 OpenAI 兼容 SDK。请运行：pip install -e '.[deepseek]'"
             ) from exc
 
         self._client = OpenAI(

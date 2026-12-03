@@ -24,13 +24,15 @@ AutoCut 把多个短片段合成一条完整视频，并且**以文稿为主线�
 需要 macOS、Python 3.11+、FFmpeg。
 
 ```bash
-brew install ffmpeg
+brew install ffmpeg python@3.12
 git clone https://github.com/Lukas-Zhangjx/AUTO_CUT.git
 cd AUTO_CUT
-uv venv --python 3.12 && source .venv/bin/activate   # 或 python3.12 -m venv .venv
-uv pip install -e .                                   # API 模式再加 '.[api]'
-autocut doctor                                        # 检查环境
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -e .                 # API 模式再加 '.[api]'
+autocut doctor                   # 检查环境
 ```
+
+有 uv 的话 `uv venv --python 3.12 && uv pip install -e .` 等价，快一些。
 
 API 模式还要配 key：
 
@@ -196,6 +198,6 @@ Gemini 免费档的数据可能被 Google 用于改进产品，免费额度也�
 规范见 [CLAUDE.md](CLAUDE.md) 第二部分：分支、命名、解耦、注释、超时、commit 格式。
 
 ```bash
-uv pip install -e '.[dev]'
+pip install -e '.[dev]'
 pytest                       # 没装 ffmpeg 时会自动跳过端到端测试
 ```

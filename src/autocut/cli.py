@@ -454,7 +454,7 @@ def cmd_doctor() -> None:
             __import__(module)
             rows.append((label, "已安装", "ok"))
         except ImportError:
-            rows.append((label, "缺失", "uv pip install -e ."))
+            rows.append((label, "缺失", "pip install -e ."))
 
     try:
         cfg = config_load()

@@ -138,7 +138,7 @@ def _require_cv2() -> Any:
         import cv2
     except ImportError as exc:
         raise AnalyzeError(
-            "没装 OpenCV，算不了模糊分和抖动分。请运行：uv pip install -e ."
+            "没装 OpenCV，算不了模糊分和抖动分。请运行：pip install -e ."
         ) from exc
     return cv2
 

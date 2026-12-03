@@ -36,8 +36,7 @@ class ClaudeProvider(LlmProvider):
             from anthropic import Anthropic
         except ImportError as exc:
             raise LlmError(
-                "没装 Anthropic SDK。请运行：uv pip install 'autocut[claude]' "
-                "（或 pip install anthropic）"
+                "没装 Anthropic SDK。请运行：pip install -e '.[claude]'"
             ) from exc
 
         self._client = Anthropic(
