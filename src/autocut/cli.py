@@ -98,6 +98,31 @@ def cmd_new(name: str = typer.Argument(..., help="新项目名称")) -> None:
     console.print(f"\n然后在仓库里对 Claude Code 说「剪 {name}」，或运行：autocut run {name}")
 
 
+@app.command("demo")
+def cmd_demo(
+    name: str = typer.Argument("demo", help="示例项目名"),
+) -> None:
+    """生成一个带合成素材的示例项目，用来试跑流水线（需要 FFmpeg）。"""
+    from .demo import demo_clip_count, demo_create_project
+
+    cfg = config_load()
+    try:
+        project = demo_create_project(
+            name,
+            cfg,
+            on_progress=lambda i, n, f: _progress(f"[{i}/{n}] 生成 {f}"),
+        )
+    except (FileExistsError, FFmpegError) as exc:
+        _fail(str(exc))
+        return
+
+    console.print(f"[green]示例项目好了[/green] {project.root}（{demo_clip_count()} 段合成素材）")
+    console.print(
+        f"  不调 AI 跑通全流程：[bold]autocut run {name} --draft[/bold]，"
+        f"然后 [bold]autocut render {name}[/bold]"
+    )
+
+
 @app.command("projects")
 def cmd_projects() -> None:
     """列出所有已有项目。"""

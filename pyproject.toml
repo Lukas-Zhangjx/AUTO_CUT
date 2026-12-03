@@ -10,7 +10,9 @@ dependencies = [
     "pydantic>=2.7",
     "python-dotenv>=1.0",
     "scenedetect>=0.6.4",
-    "opencv-python-headless>=4.9",
+    # scenedetect 硬依赖 opencv-python（非 headless），这里跟着用同一个包，
+    # 否则 opencv-python 和 opencv-python-headless 会同时装上、都提供 cv2 模块
+    "opencv-python>=4.9",
     "numpy>=1.26",
 ]
 
