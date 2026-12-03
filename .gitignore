@@ -1,0 +1,26 @@
+# 密钥
+.env
+
+# 素材与产物（视频很大，绝不进 git）
+projects/
+cache/
+logs/
+work/
+review/
+output/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv*/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# macOS
+.DS_Store
