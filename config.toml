@@ -1,0 +1,75 @@
+# AutoCut 默认配置。项目内可放同名文件覆盖这里的值。
+
+[run]
+mode = "agent"                # agent | api
+projects_dir = "./projects"   # 素材项目根目录，可改成仓库外的路径，如 "~/Movies/AutoCut"
+
+[ingest]
+width = 1080                  # 代理文件分辨率（9:16 竖屏）
+height = 1920
+fps = 30
+proxy_crf = 23                # 代理文件画质，只给 AI 和预览看，不是成片
+probe_timeout = 60            # ffprobe 超时（秒）
+transcode_timeout = 900       # 单个片段转码超时（秒）
+
+[analyze]
+scene_threshold = 27.0        # PySceneDetect 阈值，越小越敏感
+min_shot_len = 1.0            # 短于此长度的镜头合并进相邻镜头（秒）
+frames_per_shot = 3           # 每个镜头抽帧数（首/中/尾）
+agent_frames_per_shot = 2     # Agent 模式下让 Claude 看几张，省额度
+frame_short_side = 768        # 上传前缩到短边多少像素
+blur_threshold = 0.15         # 拉普拉斯方差归一化后低于此值算模糊
+shake_threshold = 0.25        # 帧差抖动分高于此值算抖
+
+[script]
+target_duration = 60          # 默认目标时长（秒）
+max_duration = 120            # 上限（秒）
+chars_per_sec = 4.0           # 中文朗读速度估算：每秒几个汉字
+style = "default"             # default | 自嘲 | 逻辑喜剧
+opening_template = "德国留子{topic} vlog"
+
+[plan]
+min_cut = 1.0                 # 单个镜头最短（秒）
+max_cut = 6.0                 # 单个镜头最长（秒）
+seg_tolerance = 0.3           # 每段画面与朗读时长允许的误差（秒）
+reuse_shots = false           # 同一镜头是否允许重复使用
+max_retries = 2               # 校验失败后让 AI 重试的次数
+
+[review]
+preview_height = 960          # 低清预览高度（540p 竖屏 = 540x960）
+redrift_threshold = 0.5       # 改稿后与画面差超过这个值就提示重排（秒）
+
+[render]
+subtitles = "burn"            # burn = 烧进画面 | none = 不加；两种都会同时输出 script.srt
+transition = "cut"            # cut | xfade
+xfade_duration = 0.2          # 交叉淡化时长（秒）
+crf = 20                      # 成片画质
+preset = "veryfast"
+audio = "ambient"             # ambient = 保留原片环境声 | mute
+audio_lufs = -25.0            # 环境声压到多少 LUFS，给配音留空间
+render_timeout = 1800         # 出片超时（秒）
+subtitle_font_size = 18
+subtitle_margin_v = 220       # 字幕距画面底部的距离，避开 TikTok 底部按钮区
+
+[llm]                         # 以下仅 API 模式使用
+default = "gemini"            # gemini | deepseek | claude
+timeout = 120                 # 单次调用超时（秒）
+max_retries = 3               # 限流/网络错误重试次数
+
+# 可按步骤单独指定，不写就用 default
+# [llm.stages]
+# analyze = "gemini"           # 看图
+# script  = "deepseek"         # 写稿
+# plan    = "deepseek"         # 排画面
+
+[llm.gemini]
+model = "gemini-3.8-flash"                # 免费档可用（2026-12-01 查证）
+fallback_model = "gemini-3.5-flash-lite"  # 额度用完或限流时降级
+max_rpm = 8                               # 主动限速；以 AI Studio 限额页显示的免费档上限为准
+
+[llm.deepseek]
+model = "deepseek-flash"      # 支持看图
+base_url = "https://api.deepseek.com"
+
+[llm.claude]
+model = "claude-sonnet-5-5"
