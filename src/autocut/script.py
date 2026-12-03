@@ -362,6 +362,71 @@ def script_apply_markdown(script: Script, md_text: str, cfg: ScriptConfig) -> tu
     return script_normalize(updated, cfg), changed
 
 
+def _fmt_ass(seconds: float) -> str:
+    """把秒格式化成 ASS 的 h:mm:ss.cc（百分秒）。"""
+    total_cs = int(round(seconds * 100))
+    cs = total_cs % 100
+    total_s = total_cs // 100
+    return f"{total_s // 3600:d}:{(total_s % 3600) // 60:02d}:{total_s % 60:02d}.{cs:02d}"
+
+
+def _escape_ass_text(text: str) -> str:
+    """转义 ASS 正文里的特殊字符：大括号是样式覆盖标记，换行要写成 \\N。"""
+    return (
+        text.replace("\\", "\\\\")
+        .replace("{", "\\{")
+        .replace("}", "\\}")
+        .replace("\n", "\\N")
+    )
+
+
+def script_to_ass(
+    script: Script,
+    edl: Edl | None,
+    font: str,
+    font_size: int,
+    margin_v: int,
+    play_res_x: int,
+    play_res_y: int,
+) -> str:
+    """生成带样式的 ASS 字幕，供烧进画面用。
+
+    样式写进文件本身，而不是用 FFmpeg 的 force_style：force_style 的值里有逗号，
+    在新版 filtergraph 解析器上会被当成滤镜分隔符而解析失败，
+    写进 ASS 以后滤镜参数里就只剩一个路径了。
+
+    参数：
+        script:      口播稿
+        edl:         剪辑决策表，用来算真实时间码
+        font:        字体名
+        font_size:   字号（相对 play_res_y 的分辨率）
+        margin_v:    距画面底部的像素，用来避开 TikTok 底部按钮区
+        play_res_x:  样式参照的画面宽
+        play_res_y:  样式参照的画面高
+    返回：ASS 文本
+    """
+    spans = script_timeline(script, edl)
+    header = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {play_res_x}
+PlayResY: {play_res_y}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,{font},{font_size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,40,40,{margin_v},1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    lines = [
+        f"Dialogue: 0,{_fmt_ass(start)},{_fmt_ass(end)},Default,,0,0,0,,{_escape_ass_text(seg.text)}"
+        for seg, (start, end) in zip(script.segments, spans, strict=True)
+    ]
+    return header + "\n".join(lines) + "\n"
+
+
 def script_to_srt(script: Script, edl: Edl | None = None) -> str:
     """生成 SRT 字幕。
 

@@ -48,7 +48,7 @@ preset = "veryfast"
 audio = "ambient"             # ambient = 保留原片环境声 | mute
 audio_lufs = -25.0            # 环境声压到多少 LUFS，给配音留空间
 render_timeout = 1800         # 出片超时（秒）
-subtitle_font_size = 18
+subtitle_font_size = 64       # 像素，以 1080×1920 为参照
 subtitle_margin_v = 220       # 字幕距画面底部的距离，避开 TikTok 底部按钮区
 
 [llm]                         # 以下仅 API 模式使用

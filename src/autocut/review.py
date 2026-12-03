@@ -13,17 +13,13 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from .config import Config
-from .ffmpeg import ffmpeg_render_edl
+from .ffmpeg import ffmpeg_has_filter, ffmpeg_render_edl
 from .ingest import ingest_proxy_map
 from .models import Analysis, Edl, Script
 from .paths import ProjectPaths
 from .plan import PlanIssue, plan_validate
-from .script import (
-    script_format_timecode,
-    script_timeline,
-    script_to_markdown,
-    script_to_srt,
-)
+from .render import render_write_burn_subtitles
+from .script import script_format_timecode, script_timeline, script_to_markdown
 
 ProgressFn = Callable[[str], None]
 
@@ -161,19 +157,25 @@ def review_build(
     if with_preview:
         if on_progress is not None:
             on_progress("渲染 540p 预览")
-        srt_path = project.review / "preview.srt"
-        srt_path.write_text(script_to_srt(script, edl), encoding="utf-8")
+        # 预览默认烧字幕，方便肉眼检查文字和画面有没有对齐；
+        # 这份 ffmpeg 没编 ass 滤镜时就不烧，预览本身比字幕重要。
+        ass_path = None
+        if ffmpeg_has_filter("ass"):
+            from dataclasses import replace
 
-        # 预览固定烧字幕，方便肉眼检查文字和画面有没有对齐
-        from dataclasses import replace
+            burn_cfg = replace(cfg, render=replace(cfg.render, subtitles="burn"))
+            ass_path = render_write_burn_subtitles(project, script, edl, burn_cfg)
+            if ass_path is not None:
+                preview_ass = project.review / "preview.ass"
+                preview_ass.write_text(ass_path.read_text(encoding="utf-8"), encoding="utf-8")
+                ass_path = preview_ass
 
-        preview_cfg = replace(cfg.render, subtitles="burn")
         ffmpeg_render_edl(
             edl=edl,
             proxy_of_shot=ingest_proxy_map(project, analysis),
             dst=project.review_preview,
-            cfg=preview_cfg,
-            srt_path=srt_path,
+            cfg=cfg.render,
+            ass_path=ass_path,
             height=cfg.review.preview_height,
         )
 

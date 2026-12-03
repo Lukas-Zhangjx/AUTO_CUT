@@ -13,9 +13,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from .config import Config
-from .ffmpeg import ffmpeg_render_edl
+from .ffmpeg import SUBTITLE_FONT, ffmpeg_render_edl
 from .ingest import ingest_proxy_map
 from .models import Analysis, Edl, Script, models_load_json
 from .paths import ProjectPaths
@@ -24,6 +25,7 @@ from .script import (
     script_apply_markdown,
     script_load,
     script_save,
+    script_to_ass,
     script_to_markdown,
     script_to_srt,
 )
@@ -109,6 +111,44 @@ def render_drifted_segments(script: Script, edl: Edl, cfg: Config) -> list[int]:
     return drifted
 
 
+def render_write_burn_subtitles(
+    project: ProjectPaths,
+    script: Script,
+    edl: Edl,
+    cfg: Config,
+) -> "Path | None":
+    """按配置写出要烧进画面的 ASS 字幕。
+
+    样式写进 ASS 文件本身，而不是用 FFmpeg 的 force_style —— 后者的值里有逗号，
+    在新版 filtergraph 解析器上会被当成滤镜分隔符。
+
+    参数：
+        project: 项目路径
+        script:  口播稿
+        edl:     剪辑决策表
+        cfg:     全部配置
+    返回：ASS 文件路径；配置成不烧字幕时返回 None
+    """
+    if cfg.render.subtitles != "burn":
+        return None
+
+    ass_path = project.cache / "subtitles.ass"
+    ass_path.parent.mkdir(parents=True, exist_ok=True)
+    ass_path.write_text(
+        script_to_ass(
+            script,
+            edl,
+            font=SUBTITLE_FONT,
+            font_size=cfg.render.subtitle_font_size,
+            margin_v=cfg.render.subtitle_margin_v,
+            play_res_x=cfg.ingest.width,
+            play_res_y=cfg.ingest.height,
+        ),
+        encoding="utf-8",
+    )
+    return ass_path
+
+
 def render_run(
     project: ProjectPaths,
     cfg: Config,
@@ -150,9 +190,10 @@ def render_run(
 
     if on_progress is not None:
         on_progress("生成字幕")
-    srt_text = script_to_srt(script, edl)
+    # script.srt 无论烧不烧都输出，方便之后自己配音时对齐
     project.out_srt.parent.mkdir(parents=True, exist_ok=True)
-    project.out_srt.write_text(srt_text, encoding="utf-8")
+    project.out_srt.write_text(script_to_srt(script, edl), encoding="utf-8")
+    ass_path = render_write_burn_subtitles(project, script, edl, cfg)
 
     if on_progress is not None:
         on_progress(f"FFmpeg 出片（字幕：{cfg.render.subtitles}）")
@@ -161,7 +202,7 @@ def render_run(
         proxy_of_shot=ingest_proxy_map(project, analysis),
         dst=project.out_video,
         cfg=cfg.render,
-        srt_path=project.out_srt,
+        ass_path=ass_path,
     )
 
     if on_progress is not None:

@@ -97,7 +97,7 @@ class RenderConfig:
     audio: str = "ambient"           # ambient | mute
     audio_lufs: float = -25.0
     render_timeout: int = 1800
-    subtitle_font_size: int = 18
+    subtitle_font_size: int = 64   # 像素，以 1080×1920 为参照
     subtitle_margin_v: int = 220
 
 

@@ -21,8 +21,9 @@ from .models import Edl, Transition
 # HDR 的 color transfer 标记，命中其一就要做 tone mapping
 _HDR_TRANSFERS = {"smpte2084", "arib-std-b67"}
 
-# 烧字幕用的字体，优先中文字体；macOS 自带 PingFang SC
-_SUBTITLE_FONT = "PingFang SC"
+# 烧字幕用的字体，优先中文字体；macOS 自带 PingFang SC。
+# 字体名写进 ASS 文件，由 libass 通过 fontconfig 解析，找不到时自动回退。
+SUBTITLE_FONT = "PingFang SC"
 
 # drawtext 需要显式字体文件，macOS 上没有默认值；按顺序找第一个存在的
 _DRAWTEXT_FONTS = (
@@ -483,7 +484,7 @@ def ffmpeg_render_edl(
     proxy_of_shot: dict[str, Path],
     dst: Path,
     cfg: RenderConfig,
-    srt_path: Path | None = None,
+    ass_path: Path | None = None,
     height: int | None = None,
 ) -> None:
     """按 EDL 裁剪、拼接、可选烧字幕，一次 FFmpeg 调用出片。
@@ -493,7 +494,7 @@ def ffmpeg_render_edl(
         proxy_of_shot: shot_id → 代理文件路径
         dst:           输出视频
         cfg:           render 配置
-        srt_path:      要烧进画面的字幕；None 或 cfg.subtitles == "none" 时不烧
+        ass_path:      要烧进画面的 ASS 字幕；None 时不烧（调用方按 cfg.subtitles 决定传不传）
         height:        输出高度；给了就额外缩放（低清预览用）
     返回：无
     抛出：FFmpegError
@@ -504,17 +505,15 @@ def ffmpeg_render_edl(
     tail: list[str] = []
     cur_v = vlabel
 
-    burn = cfg.subtitles == "burn" and srt_path is not None and srt_path.is_file()
-    if burn:
-        style = (
-            f"FontName={_SUBTITLE_FONT},FontSize={cfg.subtitle_font_size},"
-            f"PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
-            f"BorderStyle=1,Outline=2,Shadow=0,"
-            f"Alignment=2,MarginV={cfg.subtitle_margin_v}"
-        )
-        tail.append(
-            f"[{cur_v}]subtitles='{_escape_filter_path(srt_path)}':force_style='{style}'[sv]"
-        )
+    # 样式已经写在 ASS 文件里，所以滤镜参数只有一个路径，不需要 force_style。
+    # force_style 的值里有逗号，新版 filtergraph 解析器会把它当成滤镜分隔符。
+    if ass_path is not None and ass_path.is_file():
+        if not ffmpeg_has_filter("ass"):
+            raise FFmpegError(
+                "这份 ffmpeg 没编 ass 滤镜（缺 libass），烧不了字幕。"
+                "可以用 --subs none 出片，script.srt 照常生成。"
+            )
+        tail.append(f"[{cur_v}]ass='{_escape_filter_path(ass_path)}'[sv]")
         cur_v = "sv"
 
     if height is not None:

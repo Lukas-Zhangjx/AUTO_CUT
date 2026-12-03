@@ -123,3 +123,57 @@ def test_srt_format() -> None:
     assert "00:00:00,000 --> 00:00:03,200" in srt
     assert "00:00:03,200 --> 00:00:05,700" in srt
     assert srt.startswith("1\n")
+
+
+# --------------------------------------------------------------------------
+# ASS 字幕（烧进画面用）
+# --------------------------------------------------------------------------
+
+
+def _ass() -> str:
+    from autocut.script import script_to_ass
+
+    return script_to_ass(
+        _script(), _edl(), font="PingFang SC", font_size=64,
+        margin_v=220, play_res_x=1080, play_res_y=1920,
+    )
+
+
+def test_ass_has_style_and_resolution() -> None:
+    ass = _ass()
+    assert "PlayResX: 1080" in ass
+    assert "PlayResY: 1920" in ass
+    # 样式必须写在文件里，而不是靠 force_style 传给滤镜
+    assert "Style: Default,PingFang SC,64," in ass
+    assert ass.rstrip().endswith("就为了省那 30 分。")
+
+
+def test_ass_timecodes_follow_the_edl() -> None:
+    ass = _ass()
+    assert "Dialogue: 0,0:00:00.00,0:00:03.20," in ass
+    assert "Dialogue: 0,0:00:03.20,0:00:05.70," in ass
+
+
+def test_ass_escapes_braces_and_newlines() -> None:
+    from autocut.models import Script, ScriptSegment
+    from autocut.script import script_to_ass
+
+    script = Script(
+        title="t",
+        segments=[ScriptSegment(seg_id=1, text="前{样式}后\n换行", est_duration=2.0)],
+    )
+    ass = script_to_ass(script, None, "PingFang SC", 64, 220, 1080, 1920)
+    body = ass.splitlines()[-1]
+    # 大括号是 ASS 的样式覆盖标记，换行必须写成 \N，否则这一行会被截断
+    assert r"\{样式\}" in body
+    assert r"\N" in body
+    assert "\n换行" not in body
+
+
+def test_ass_bottom_margin_avoids_ui_overlay() -> None:
+    ass = _ass()
+    style = next(line for line in ass.splitlines() if line.startswith("Style: Default"))
+    # Alignment=2（底部居中），MarginV 是倒数第二个字段
+    fields = style.split(",")
+    assert fields[18] == "2"
+    assert fields[21] == "220"
