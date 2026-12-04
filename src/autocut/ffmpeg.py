@@ -574,7 +574,7 @@ def ffmpeg_make_test_clip(
     with_audio: bool = True,
     timeout: int = 120,
 ) -> None:
-    """生成一段合成测试素材，供 tests/fixtures 和自测使用。
+    """生成一段合成测试素材，供测试和 autocut demo 使用。
 
     参数：
         dst:        输出文件
