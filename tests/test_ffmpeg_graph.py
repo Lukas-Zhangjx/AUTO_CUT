@@ -276,3 +276,23 @@ def test_known_filter_list_is_trusted(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(mod, "_available_filter_names", {"ass", "xfade"})
     assert mod.ffmpeg_has_filter("ass") is True
     assert mod.ffmpeg_has_filter("drawtext") is False
+
+
+def test_burning_without_libass_fails_with_a_usable_message(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """没有 libass 时要在起 ffmpeg 之前就报错，并告诉用户怎么绕过。"""
+    import autocut.ffmpeg as mod
+
+    monkeypatch.setattr(mod, "_available_filter_names", {"xfade", "loudnorm"})
+    ass = tmp_path / "s.ass"
+    ass.write_text("[Script Info]\n", encoding="utf-8")
+
+    with pytest.raises(mod.FFmpegError, match="--subs none"):
+        mod.ffmpeg_render_edl(
+            edl=_edl([("s1", 0.0, 2.0)]),
+            proxy_of_shot={"s1": tmp_path / "a.mp4"},
+            dst=tmp_path / "out.mp4",
+            cfg=RenderConfig(),
+            ass_path=ass,
+        )

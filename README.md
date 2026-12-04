@@ -179,6 +179,7 @@ style = "default"             # default | 自嘲 | 逻辑喜剧
 
 [render]
 subtitles = "burn"            # burn = 烧进画面 | none = 不加；两种都会输出 script.srt
+                              # 烧字幕要 ffmpeg 编了 libass；没有就用 --subs none
 
 [llm]
 default = "gemini"            # 仅 API 模式

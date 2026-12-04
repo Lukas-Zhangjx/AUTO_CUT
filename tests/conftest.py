@@ -29,9 +29,26 @@ def project(tmp_path: Path) -> ProjectPaths:
     return p
 
 
+def can_burn_subtitles() -> bool:
+    """这台机器上的 ffmpeg 能不能烧字幕。
+
+    烧字幕要 libass，而不是每份构建都编了它
+    （Homebrew 的 ffmpeg 9.1 就没有，连 subtitles / drawtext 一起缺）。
+    """
+    if not HAS_FFMPEG:
+        return False
+    from autocut.ffmpeg import ffmpeg_has_filter
+
+    return ffmpeg_has_filter("ass")
+
+
 @pytest.fixture
 def fast_cfg(cfg: Config) -> Config:
-    """把分辨率压小的配置，让测试里的转码快一些。"""
+    """把分辨率压小的配置，让测试里的转码快一些。
+
+    字幕是否烧进画面跟着当前 ffmpeg 的能力走：没有 libass 就不烧，
+    免得测的是环境而不是代码。script.srt 两种情况下都会输出。
+    """
     from dataclasses import replace
 
     return replace(
@@ -43,6 +60,10 @@ def fast_cfg(cfg: Config) -> Config:
             height=320,
             fps=15,
             transcode_timeout=120,
+        ),
+        render=replace(
+            cfg.render,
+            subtitles="burn" if can_burn_subtitles() else "none",
         ),
     )
 
