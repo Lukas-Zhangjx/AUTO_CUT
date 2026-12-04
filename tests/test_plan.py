@@ -193,3 +193,31 @@ def test_draft_plan_passes_its_own_validation(cfg: Config) -> None:
 def test_draft_plan_prefers_opening_shot_first(cfg: Config) -> None:
     edl = plan_draft(_script(3.0, 3.0), _analysis(), cfg)
     assert edl.segments[0].cuts[0].shot_id == "c01_s1"
+
+
+def test_draft_plan_matches_shots_to_segment_text(cfg: Config) -> None:
+    """文字里提到哪个画面，就该配那个镜头，而不是只挑画质最好的。"""
+    script = Script(
+        title="t",
+        chars_per_sec=4.0,
+        segments=[
+            # 第一段讲价格牌，对应的镜头画质分更差，但语义匹配要赢
+            ScriptSegment(seg_id=1, text="黄油价格牌特写", est_duration=3.0, visual_hint=""),
+            ScriptSegment(seg_id=2, text="超市门口推车进门", est_duration=3.0, visual_hint=""),
+        ],
+    )
+    edl = plan_draft(script, _analysis(), cfg)
+    assert edl.segments[0].cuts[0].shot_id == "c02_s1"
+    assert edl.segments[1].cuts[0].shot_id == "c01_s1"
+
+
+def test_draft_plan_uses_visual_hint_when_text_says_nothing(cfg: Config) -> None:
+    script = Script(
+        title="t",
+        chars_per_sec=4.0,
+        segments=[
+            ScriptSegment(seg_id=1, text="这也太贵了", est_duration=3.0, visual_hint="黄油价格牌特写"),
+        ],
+    )
+    edl = plan_draft(script, _analysis(), cfg)
+    assert edl.segments[0].cuts[0].shot_id == "c02_s1"

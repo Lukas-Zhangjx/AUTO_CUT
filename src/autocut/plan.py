@@ -346,12 +346,35 @@ def plan_autofix(
 # --------------------------------------------------------------------------
 
 
-def _shot_score(shot: Shot, want_role: ShotRole | None) -> float:
-    """给镜头打分，越小越优先：画质好的在前，角色匹配的再加分。"""
+def _shot_score(shot: Shot, want_role: ShotRole | None, wanted_text: str = "") -> float:
+    """给镜头打分，越小越优先。
+
+    依次考虑：画面说明跟这一段文字对不对得上、角色是否匹配、画质分。
+    语义匹配权重最高——配错画面比画面糊更难接受。
+
+    参数：
+        shot:        候选镜头
+        want_role:   这一段希望的角色（开场/结尾），没有就传 None
+        wanted_text: 这一段的文字和画面提示，用来做语义匹配
+    返回：分数，越小越优先
+    """
     score = shot.blur + shot.shake
     if want_role is not None and want_role in shot.role:
         score -= 1.0
+    if wanted_text and _text_overlaps(shot, wanted_text):
+        score -= 3.0
     return score
+
+
+def _text_overlaps(shot: Shot, wanted_text: str) -> bool:
+    """镜头的描述或标签是否出现在这一段文字里。
+
+    只做朴素的包含判断：本地排片没有语义模型，而 draft 模式下段落文字
+    往往就是镜头描述本身，这点匹配已经够把画面跟文字对上了。
+    """
+    if shot.summary and shot.summary in wanted_text:
+        return True
+    return any(tag and tag in wanted_text for tag in shot.tags)
 
 
 def _usable_length(shot: Shot) -> float:
@@ -392,6 +415,8 @@ def plan_draft(script: Script, analysis: Analysis, cfg: Config) -> Edl:
         want_role = ShotRole.OPENING if i == 0 else (
             ShotRole.ENDING if i == len(script.segments) - 1 else None
         )
+        # 文字加画面提示一起拿去跟镜头描述比，让画面尽量跟内容对上
+        wanted_text = f"{seg.text} {seg.visual_hint}"
 
         cuts: list[Cut] = []
         remaining = target
@@ -410,7 +435,7 @@ def plan_draft(script: Script, analysis: Analysis, cfg: Config) -> Edl:
             if not candidates:
                 candidates = shots
 
-            pick = min(candidates, key=lambda s: _shot_score(s, want_role))
+            pick = min(candidates, key=lambda s: _shot_score(s, want_role, wanted_text))
             cut = _fit_cut(pick, want, plan_cfg)
             if cut is None:
                 continue
