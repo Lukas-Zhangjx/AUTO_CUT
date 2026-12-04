@@ -50,6 +50,7 @@ class IngestConfig:
     proxy_crf: int = 23
     probe_timeout: int = 60
     transcode_timeout: int = 900
+    hdr: str = "tonemap"  # tonemap = 转成 SDR（要 ffmpeg 带 libzimg）| skip = 不转，颜色会发灰
 
 
 @dataclass(frozen=True)
@@ -216,6 +217,8 @@ def _validate(cfg: Config) -> None:
     """检查取值范围，早报错好过在 FFmpeg 阶段炸。"""
     if cfg.run.mode not in ("agent", "api"):
         raise ConfigError(f'[run] mode 只能是 "agent" 或 "api"，当前是 "{cfg.run.mode}"')
+    if cfg.ingest.hdr not in ("tonemap", "skip"):
+        raise ConfigError(f'[ingest] hdr 只能是 "tonemap" 或 "skip"，当前是 "{cfg.ingest.hdr}"')
     if cfg.render.subtitles not in ("burn", "none"):
         raise ConfigError(f'[render] subtitles 只能是 "burn" 或 "none"，当前是 "{cfg.render.subtitles}"')
     if cfg.render.transition not in ("cut", "xfade"):

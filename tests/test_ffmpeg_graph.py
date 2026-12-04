@@ -96,10 +96,43 @@ def test_rotated_source_uses_display_dimensions() -> None:
     assert "scale=1080:1920" in vf
 
 
-def test_hdr_source_gets_tone_mapping() -> None:
+def test_hdr_source_gets_tone_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
+    import autocut.ffmpeg as mod
+
+    monkeypatch.setattr(mod, "_available_filter_names", {"zscale", "tonemap", "scale", "crop"})
     vf = _vertical_filter(_info(1080, 1920, is_hdr=True), IngestConfig(), 0.5)
     assert "tonemap" in vf
     assert "zscale=t=linear" in vf
+    # tone mapping 链自己结尾就转了 yuv420p，不该再加一次
+    assert vf.count("format=yuv420p") == 1
+
+
+def test_hdr_without_zscale_errors_with_both_ways_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    """没有 libzimg 时不要抛 ffmpeg 的 "No such filter"，要说清怎么办。"""
+    import autocut.ffmpeg as mod
+
+    monkeypatch.setattr(mod, "_available_filter_names", {"tonemap", "scale", "crop"})
+    with pytest.raises(mod.FFmpegError) as exc:
+        _vertical_filter(_info(1080, 1920, is_hdr=True), IngestConfig(), 0.5)
+
+    message = str(exc.value)
+    assert "ffmpeg-full" in message
+    assert 'hdr = "skip"' in message
+
+
+def test_hdr_skip_mode_processes_as_sdr(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dataclasses import replace
+
+    import autocut.ffmpeg as mod
+
+    monkeypatch.setattr(mod, "_available_filter_names", {"tonemap", "scale", "crop"})
+    cfg = replace(IngestConfig(), hdr="skip")
+    vf = _vertical_filter(_info(1080, 1920, is_hdr=True), cfg, 0.5)
+
+    assert "zscale" not in vf
+    assert "tonemap" not in vf
+    # 跳过转换也要保证输出是能编码的像素格式
+    assert vf.endswith("format=yuv420p")
 
 
 def test_sdr_source_has_no_tone_mapping() -> None:

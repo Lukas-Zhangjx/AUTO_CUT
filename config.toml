@@ -11,6 +11,9 @@ fps = 30
 proxy_crf = 23                # 代理文件画质，只给 AI 和预览看，不是成片
 probe_timeout = 60            # ffprobe 超时（秒）
 transcode_timeout = 900       # 单个片段转码超时（秒）
+hdr = "tonemap"               # HDR 素材怎么处理：tonemap = 转成 SDR，需要 ffmpeg 带 libzimg
+                              # （有 zscale 滤镜）；缺了会直接报错。实在装不上就设成
+                              # "skip"，跳过色彩转换，代价是 HDR 素材颜色发灰
 
 [analyze]
 scene_threshold = 27.0        # PySceneDetect 阈值，越小越敏感

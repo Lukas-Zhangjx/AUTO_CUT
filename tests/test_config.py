@@ -35,6 +35,17 @@ def test_unknown_key_is_rejected(tmp_path: Path) -> None:
         config_load(tmp_path)
 
 
+def test_bad_hdr_mode_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "config.toml").write_text('[ingest]\nhdr = "guess"\n', encoding="utf-8")
+    with pytest.raises(ConfigError, match="hdr"):
+        config_load(tmp_path)
+
+
+def test_hdr_skip_is_accepted(tmp_path: Path) -> None:
+    (tmp_path / "config.toml").write_text('[ingest]\nhdr = "skip"\n', encoding="utf-8")
+    assert config_load(tmp_path).ingest.hdr == "skip"
+
+
 def test_bad_enum_value_is_rejected(tmp_path: Path) -> None:
     (tmp_path / "config.toml").write_text('[render]\nsubtitles = "glue"\n', encoding="utf-8")
     with pytest.raises(ConfigError, match="subtitles"):

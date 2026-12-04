@@ -264,22 +264,38 @@ def _vertical_filter(
 
     参数：
         info:    源文件信息（用考虑旋转后的显示尺寸）
-        cfg:     ingest 配置（目标分辨率、帧率）
+        cfg:     ingest 配置（目标分辨率、帧率、HDR 策略）
         focus_x: 主体横向位置，0 左 1 右；没有分析结果时传 0.5
     返回：ffmpeg -vf 的滤镜字符串
+    抛出：FFmpegError（素材是 HDR、要求 tone mapping，但这份 ffmpeg 没有 zscale）
     """
     w, h = cfg.width, cfg.height
     src_w = max(info.display_width, 1)
     src_h = max(info.display_height, 1)
     chain: list[str] = []
 
+    tone_mapped = False
     if info.is_hdr:
-        # HDR → SDR：先转线性光做 tonemap，再回到 BT.709，否则颜色发灰
-        chain.append(
-            "zscale=t=linear:npl=100,format=gbrpf32le,"
-            "zscale=p=bt709,tonemap=tonemap=hable:desat=0,"
-            "zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
-        )
+        # HDR → SDR 要先把 PQ/HLG 转成线性光，这一步只有 zscale（libzimg）能做：
+        # colorspace 滤镜的 itrc 不认 smpte2084 和 arib-std-b67，没有替代品。
+        if ffmpeg_has_filter("zscale"):
+            # 转线性光 → tonemap → 回到 BT.709，少了哪一步颜色都会发灰
+            chain.append(
+                "zscale=t=linear:npl=100,format=gbrpf32le,"
+                "zscale=p=bt709,tonemap=tonemap=hable:desat=0,"
+                "zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+            )
+            tone_mapped = True
+        elif cfg.hdr == "skip":
+            # 用户明确选了跳过：直接按 SDR 处理，颜色会发灰，但流程能往下走
+            pass
+        else:
+            raise FFmpegError(
+                "素材是 HDR，但这份 ffmpeg 没编 libzimg（缺 zscale 滤镜），做不了色彩转换。"
+                "两条路：装一份带 libzimg 的 ffmpeg（brew install ffmpeg-full，要从源码编很久），"
+                '或在 config.toml 里设 [ingest] hdr = "skip" 跳过 tone mapping'
+                "（HDR 素材的颜色会发灰）。"
+            )
 
     if src_w * h > src_h * w:
         # 比目标更宽（横屏）：按高度铺满，再按 focus_x 横向裁切
@@ -298,7 +314,8 @@ def _vertical_filter(
 
     chain.append(f"fps={cfg.fps}")
     chain.append("setsar=1")
-    if not info.is_hdr:
+    # tone mapping 那条链自己结尾已经转成 yuv420p 了，别重复加
+    if not tone_mapped:
         chain.append("format=yuv420p")
     return ",".join(chain)
 

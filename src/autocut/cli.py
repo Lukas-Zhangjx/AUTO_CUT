@@ -14,6 +14,7 @@ from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from . import __version__
@@ -43,7 +44,9 @@ _PROJECT_ARG = typer.Argument(..., help="项目文件夹名，或一个完整路
 
 def _fail(message: str) -> None:
     """打印错误并以 1 退出。"""
-    err_console.print(f"[bold red]出错了[/bold red] {message}")
+    # 错误消息里常出现 [ingest]、[llm.gemini] 这类配置节名，
+    # 不转义的话会被 Rich 当成标记吃掉，用户就看不到该改哪一节了
+    err_console.print(f"[bold red]出错了[/bold red] {escape(message)}")
     raise typer.Exit(code=1)
 
 
@@ -73,7 +76,7 @@ def _progress(message: str) -> None:
 def _print_warnings(warnings: list[str]) -> None:
     """打印提醒列表。"""
     for text in warnings:
-        console.print(f"  [yellow]提醒[/yellow] {text}")
+        console.print(f"  [yellow]提醒[/yellow] {escape(text)}")
 
 
 # --------------------------------------------------------------------------
@@ -456,6 +459,29 @@ def cmd_validate(
         raise typer.Exit(code=1)
 
 
+def _optional_filter_rows() -> list[tuple[str, str, str]]:
+    """检查几个可选滤镜在不在，缺了就说清楚影响什么、怎么办。
+
+    这些滤镜取决于 ffmpeg 的编译选项，缺了不影响主流程，
+    但会让某个功能用不了，提前讲清楚比出片时才报错好。
+
+    返回：doctor 表格的行
+    """
+    from .ffmpeg import ffmpeg_has_filter
+
+    checks = (
+        ("烧字幕", "ass", 'libass；没有就用 --subs none，script.srt 照常输出'),
+        ("HDR 转换", "zscale", 'libzimg；没有就在 config.toml 设 [ingest] hdr = "skip"'),
+    )
+    rows: list[tuple[str, str, str]] = []
+    for label, filter_name, note in checks:
+        if ffmpeg_has_filter(filter_name):
+            rows.append((label, "可用", "ok"))
+        else:
+            rows.append((label, f"不可用（缺 {filter_name}）", f"这份 ffmpeg 没编 {note}"))
+    return rows
+
+
 @app.command("doctor")
 def cmd_doctor() -> None:
     """检查运行环境：Python、FFmpeg、依赖、配置。"""
@@ -467,6 +493,7 @@ def cmd_doctor() -> None:
     try:
         ffmpeg_require_binaries()
         rows.append(("FFmpeg", "已安装", "ok"))
+        rows += _optional_filter_rows()
     except FFmpegError as exc:
         rows.append(("FFmpeg", "缺失", str(exc)))
 
@@ -490,7 +517,7 @@ def cmd_doctor() -> None:
 
     table = Table("项目", "状态", "说明")
     for name, state, note in rows:
-        table.add_row(name, state, note)
+        table.add_row(name, state, escape(note))
     console.print(table)
 
 

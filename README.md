@@ -42,6 +42,12 @@ autocut doctor                   # 检查环境
 HOMEBREW_FORCE_BREWED_CA_CERTIFICATES=1 brew install ffmpeg
 ```
 
+Homebrew 的 `ffmpeg` 没有编进 libass 和 libzimg，于是**烧不了字幕**（缺 `ass` 滤镜）、
+**处理不了 HDR 素材**（缺 `zscale` 滤镜）。两者都不影响其余功能：
+字幕用 `--subs none`（`script.srt` 照常输出），HDR 见下面 `[ingest] hdr`。
+两样都要的话装 `brew install ffmpeg-full`，代价是再编一百来个依赖。
+`autocut doctor` 会告诉你当前这份缺什么。
+
 API 模式还要配 key：
 
 ```bash
