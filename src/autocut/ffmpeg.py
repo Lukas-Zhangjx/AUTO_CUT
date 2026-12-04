@@ -46,7 +46,8 @@ def _parse_filter_names(text: str) -> set[str]:
     """从 `ffmpeg -filters` 的输出里抠出滤镜名。
 
     每行形如 " ..C drawtext          V->V       Draw text on top of video frames."
-    开头是标志位，第二列才是名字。
+    标志位那一列的格式各版本不一样，所以不去匹配它；
+    认 "V->V" 这种输入输出签名，取它前面那一列作为名字。
 
     参数：
         text: ffmpeg -filters 的输出
@@ -54,9 +55,13 @@ def _parse_filter_names(text: str) -> set[str]:
     """
     names: set[str] = set()
     for line in text.splitlines():
-        match = re.match(r"^\s*[A-Z.]{3,}\s+(\w+)\s", line)
-        if match:
-            names.add(match.group(1))
+        parts = line.split()
+        index = next((i for i, part in enumerate(parts) if "->" in part), None)
+        if index is None or index == 0:
+            continue
+        name = parts[index - 1]
+        if re.fullmatch(r"[A-Za-z0-9_]+", name):
+            names.add(name)
     return names
 
 
@@ -583,24 +588,35 @@ def ffmpeg_make_test_clip(
     抛出：FFmpegError
     """
     dst.parent.mkdir(parents=True, exist_ok=True)
-    cmd = ["ffmpeg", "-y", "-v", "error", "-nostdin"]
-    cmd += [
-        "-f", "lavfi",
-        "-i", f"testsrc2=size={width}x{height}:rate={fps}:duration={duration}",
-    ]
-    if with_audio:
-        cmd += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={duration}"]
 
-    # 画面上的编号只是方便肉眼分辨顺序，没有 drawtext 或没有字体就不画
+    # 画面上的编号只是方便肉眼分辨顺序。drawtext 不是所有 ffmpeg 都编进去
+    # （Homebrew 的 9.1 就没有），而且探测滤镜列表本身也可能失败，
+    # 所以带编号先试一次，不行就不画编号再来一次，别为这点装饰卡住素材生成。
     font = _find_drawtext_font()
-    if font is not None and label and ffmpeg_has_filter("drawtext"):
+    wants_label = bool(label) and font is not None and ffmpeg_has_filter("drawtext")
+
+    for with_label in ([True, False] if wants_label else [False]):
+        cmd = ["ffmpeg", "-y", "-v", "error", "-nostdin"]
         cmd += [
-            "-vf",
-            f"drawtext=fontfile={font}:text='{label}':fontsize={max(height // 12, 24)}:"
-            f"fontcolor=white:box=1:boxcolor=black@0.5:x=(w-text_w)/2:y=(h-text_h)/2",
+            "-f", "lavfi",
+            "-i", f"testsrc2=size={width}x{height}:rate={fps}:duration={duration}",
         ]
-    cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]
-    if with_audio:
-        cmd += ["-c:a", "aac", "-shortest"]
-    cmd += [str(dst)]
-    _run(cmd, timeout, f"生成测试素材 {dst.name}")
+        if with_audio:
+            cmd += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={duration}"]
+        if with_label:
+            cmd += [
+                "-vf",
+                f"drawtext=fontfile={font}:text='{label}':fontsize={max(height // 12, 24)}:"
+                f"fontcolor=white:box=1:boxcolor=black@0.5:x=(w-text_w)/2:y=(h-text_h)/2",
+            ]
+        cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]
+        if with_audio:
+            cmd += ["-c:a", "aac", "-shortest"]
+        cmd += [str(dst)]
+
+        try:
+            _run(cmd, timeout, f"生成测试素材 {dst.name}")
+            return
+        except FFmpegError:
+            if not with_label:
+                raise

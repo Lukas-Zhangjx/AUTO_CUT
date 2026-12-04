@@ -62,7 +62,11 @@ jobs:
           pip install -e '.[dev]'
 
       - name: 环境自检
-        run: autocut doctor
+        run: |
+          autocut doctor
+          # 各版本 ffmpeg 的滤镜列表格式不一样，出问题时这几行最有用
+          echo "--- 可选滤镜 ---"
+          ffmpeg -hide_banner -filters 2>&1 | grep -E "\b(ass|subtitles|drawtext|xfade|loudnorm)\b" || echo "一个都没匹配到"
 
       - name: 跑测试（含端到端出片）
         run: pytest -q

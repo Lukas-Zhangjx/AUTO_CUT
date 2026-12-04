@@ -242,13 +242,18 @@ def test_parse_filter_names() -> None:
 
     sample = """Filters:
   T.. = Timeline support
+  ..C = Command support
  ... afade             A->A       Fade in/out input audio.
  ..C drawtext          V->V       Draw text on top of video frames.
  TSC xfade             VV->V      Cross fade one video with another video.
+ ... anullsrc          |->A       Null audio source.
 """
     names = _parse_filter_names(sample)
-    assert {"afade", "drawtext", "xfade"} <= names
+    # 认 "V->V" 这一列，所以标志位列的格式变了也不受影响
+    assert {"afade", "drawtext", "xfade", "anullsrc"} <= names
     assert "Filters" not in names
+    assert "=" not in names
+    assert "T.." not in names
 
 
 def test_parse_filter_names_on_empty_output() -> None:
