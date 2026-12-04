@@ -34,6 +34,14 @@ autocut doctor                   # 检查环境
 
 有 uv 的话 `uv venv --python 3.12 && uv pip install -e .` 等价，快一些。
 
+旧版 macOS 上 `brew install ffmpeg` 可能卡在依赖下载失败（典型报错是某个依赖
+「下载失败 / 404」，实际是系统根证书过期、验不过镜像的证书链），加上 Homebrew
+自带的根证书重试即可：
+
+```bash
+HOMEBREW_FORCE_BREWED_CA_CERTIFICATES=1 brew install ffmpeg
+```
+
 API 模式还要配 key：
 
 ```bash
