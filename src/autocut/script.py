@@ -15,7 +15,15 @@ import re
 from pathlib import Path
 
 from .config import Config, ScriptConfig
-from .models import Analysis, Edl, Script, ScriptSegment, models_dump_json, models_load_json
+from .models import (
+    Analysis,
+    Edl,
+    Script,
+    ScriptSegment,
+    Shot,
+    models_dump_json,
+    models_load_json,
+)
 from .paths import ProjectPaths
 
 # script.md 的段落标题：## [1] 00:00.0 – 00:05.5
@@ -63,13 +71,20 @@ def script_estimate_duration(text: str, chars_per_sec: float) -> float:
 
 
 def script_read_brief(project: ProjectPaths) -> str:
-    """读 brief.txt，不存在或只有空字段时返回空串。"""
-    if not project.brief.is_file():
-        return ""
-    text = project.brief.read_text(encoding="utf-8").strip()
-    # 模板里只有「主题：」这类空字段时，视为用户没写
-    meaningful = [line for line in text.splitlines() if line.split("：", 1)[-1].strip()]
-    return text if meaningful else ""
+    """读 brief.txt 的原文，交给 AI 当上下文。
+
+    autocut new 写出来的是个只有字段名的空模板，那种情况视为用户没写，
+    返回空串，免得模型照着「主题：」这种空壳瞎编。
+    需要结构化字段（风格、目标时长）的地方用 brief.brief_read()。
+
+    参数：
+        project: 项目路径
+    返回：brief 原文，或空串
+    """
+    from .brief import brief_read
+
+    brief = brief_read(project.brief)
+    return "" if brief.is_empty() else brief.raw
 
 
 def script_context(
@@ -78,6 +93,11 @@ def script_context(
     cfg: Config,
 ) -> dict:
     """组织交给 AI 写稿的上下文。
+
+    除了 brief 和镜头清单，还必须把**素材预算**交代清楚：
+    可用画面总秒数、镜头数、单镜头时长上下限。少了这几项，模型会按目标时长
+    写出素材根本撑不起来的稿子（实测写过 54.6s 的稿配 26.1s 的素材），
+    后面排片必然崩，而且崩得很难看——模型会拿一个镜头反复切碎去填。
 
     参数：
         project:  项目路径
@@ -91,12 +111,13 @@ def script_context(
             "summary": s.summary,
             "tags": s.tags,
             "role": [r.value for r in s.role],
-            "duration": round(s.end - s.start, 2),
+            "usable": round(script_usable_seconds_of(s), 2),
             "blur": s.blur,
             "shake": s.shake,
         }
         for s in analysis.shots()
     ]
+    budget = script_footage_budget(analysis, cfg)
     return {
         "brief": script_read_brief(project),
         "project_name": project.root.name,
@@ -105,7 +126,48 @@ def script_context(
         "chars_per_sec": cfg.script.chars_per_sec,
         "style": cfg.script.style,
         "opening_template": cfg.script.opening_template,
+        "footage_budget": budget,
         "shots": shots,
+    }
+
+
+def script_usable_seconds_of(shot: Shot) -> float:
+    """一个镜头所有可用区间的总长。"""
+    return sum(hi - lo for lo, hi in shot.usable_or_full())
+
+
+def script_footage_budget(analysis: Analysis, cfg: Config) -> dict:
+    """算出素材能撑起多长的稿子，连同约束一起交给 AI。
+
+    `max_script_seconds` 是硬上限：不允许重复用镜头时，全片朗读时长不可能
+    超过可用画面总长。`suggested_segments` 给个段数参考，免得模型拆得太碎
+    导致每段短于单镜头下限。
+
+    参数：
+        analysis: 镜头清单
+        cfg:      全部配置
+    返回：可序列化进 prompt 的 dict
+    """
+    shots = analysis.shots()
+    usable_total = sum(script_usable_seconds_of(s) for s in shots)
+    # 允许复用时上限放开，但仍以目标时长为准
+    ceiling = (
+        float(cfg.script.max_duration)
+        if cfg.plan.reuse_shots
+        else round(usable_total, 1)
+    )
+    effective = min(float(cfg.script.target_duration), ceiling)
+    # 每段至少要够一个最短镜头，否则排片无解
+    max_segments = max(1, int(effective // cfg.plan.min_cut))
+
+    return {
+        "usable_seconds_total": round(usable_total, 1),
+        "shot_count": len(shots),
+        "reuse_shots_allowed": cfg.plan.reuse_shots,
+        "max_script_seconds": round(effective, 1),
+        "max_segments": max_segments,
+        "min_cut": cfg.plan.min_cut,
+        "max_cut": cfg.plan.max_cut,
     }
 
 

@@ -153,6 +153,7 @@ def render_run(
     project: ProjectPaths,
     cfg: Config,
     on_progress: ProgressFn | None = None,
+    sync_script: bool = True,
 ) -> RenderResult:
     """出成片。
 
@@ -160,15 +161,19 @@ def render_run(
         project:     项目路径
         cfg:         全部配置（subtitles 等可由命令行覆盖后传入）
         on_progress: 进度回调
+        sync_script: 是否回填 review/script.md。两阶段流程里 pipeline 已经
+                     在排片前回填过了，这里再做一次只是重复，传 False 跳过
     返回：RenderResult
     抛出：RenderError、FFmpegError
     """
     project.make_dirs()
     analysis, script, edl = render_load_inputs(project)
 
-    if on_progress is not None:
-        on_progress("回填 review/script.md 的改动")
-    script, changed = render_sync_script_md(project, script, cfg)
+    changed: list[int] = []
+    if sync_script:
+        if on_progress is not None:
+            on_progress("回填 review/script.md 的改动")
+        script, changed = render_sync_script_md(project, script, cfg)
 
     warnings: list[str] = []
     drifted = render_drifted_segments(script, edl, cfg)

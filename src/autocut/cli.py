@@ -53,16 +53,27 @@ def _fail(message: str) -> None:
 def _load(name: str, **overrides: object) -> tuple[ProjectPaths, Config]:
     """解析项目并加载配置（含命令行覆盖）。
 
+    优先级从低到高：仓库 config.toml → 项目 config.toml → brief.txt → 命令行。
+    brief 排在命令行之前，所以 `--style` 永远盖得过 brief 里写的风格。
+
     参数：
         name:      项目名或路径
         overrides: provider / style / subtitles / target_duration / mode
     返回：(ProjectPaths, Config)
     """
+    from .brief import brief_apply, brief_read
+
     try:
         bootstrap = config_load()
         project = paths_resolve_project(name, bootstrap.run.projects_dir)
-        cfg = config_override(config_load(project.root), **overrides)
-        return project, cfg
+        cfg = config_load(project.root)
+
+        brief = brief_read(project.brief)
+        cfg, notes = brief_apply(cfg, brief, prompts_list_styles())
+        for note in notes:
+            console.print(f"  [dim]·[/dim] {escape(note)}")
+
+        return project, config_override(cfg, **overrides)
     except (ProjectNotFoundError, ConfigError) as exc:
         _fail(str(exc))
         raise  # 只为类型检查，_fail 已经退出
@@ -232,28 +243,108 @@ def cmd_script(
     style: str | None = typer.Option(None, "--style", help=f"风格：{' / '.join(prompts_list_styles()) or 'default'}"),
     target: int | None = typer.Option(None, "--target", help="目标时长（秒）"),
     provider: str | None = typer.Option(None, "--provider", help="临时指定 provider"),
+    draft: bool = typer.Option(False, "--draft", help="不调 AI，用文件名描述拼草稿"),
+    force: bool = typer.Option(False, "--force", help="忽略缓存，重新看图"),
 ) -> None:
-    """只重写文稿，不重新看图（API 模式）。"""
-    from .pipeline import pipeline_script_api
+    """第一步：出脚本，停下来等你改。
 
-    project, cfg = _load(project_name, style=style, target_duration=target, provider=provider)
-    if cfg.run.mode == "agent" and provider is None:
-        _fail(
-            "当前是 Agent 模式：script.json 应由 Claude Code 按 prompts/write_script.md 写。\n"
-            "要用 API 模式请加 --provider，或改 config.toml 里 mode = \"api\"。"
+    API 模式会从素材一路跑到脚本；Agent 模式读 Claude Code 写好的 script.json。
+    两种模式都产出 review/script.md，改它，然后跑 autocut video。
+    """
+    from .pipeline import pipeline_write_script
+
+    project, cfg = _load(
+        project_name,
+        style=style,
+        target_duration=target,
+        provider=provider,
+        mode="api" if provider is not None else None,
+    )
+    try:
+        result = pipeline_write_script(
+            project, cfg, force=force, draft=draft, on_progress=_progress
         )
+    except (FFmpegError, RuntimeError) as exc:
+        _fail(str(exc))
         return
 
+    script = result.script
+    budget = result.budget
+    console.print(
+        f"\n[green]脚本好了[/green] {len(script.segments)} 段，"
+        f"预计 {script.total_duration():.1f}s"
+        f"（素材能撑 {budget['max_script_seconds']:.1f}s）"
+    )
+    console.print(f"  风格：{cfg.script.style}　目标时长：{cfg.script.target_duration}s")
+    console.print(f"  {result.usage_text}")
+    console.print(f"  脚本：{result.script_md}")
+    _print_warnings(result.warnings)
+    console.print(
+        f"\n改完文字后出片：[bold]autocut video {project_name}[/bold]\n"
+        f"[dim]段号 {escape('[n]')} 不要动，render 按它回填[/dim]"
+    )
+
+
+@app.command("sync")
+def cmd_sync(project_name: str = _PROJECT_ARG) -> None:
+    """把 review/script.md 上的改动回填进 work/script.json。"""
+    from .pipeline import pipeline_sync_script
+
+    project, cfg = _load(project_name)
     try:
-        script = pipeline_script_api(project, cfg, on_progress=_progress)
+        script, changed = pipeline_sync_script(project, cfg, on_progress=_progress)
     except RuntimeError as exc:
         _fail(str(exc))
         return
 
-    console.print(
-        f"[green]写好了[/green] {len(script.segments)} 段，"
-        f"预计 {script.total_duration():.1f}s → {project.script_json}"
+    if changed:
+        console.print(
+            f"[green]回填了[/green] 第 {'、'.join(map(str, changed))} 段，"
+            f"全片现在 {script.total_duration():.1f}s"
+        )
+    else:
+        console.print("[dim]文字没有改动[/dim]")
+
+
+@app.command("video")
+def cmd_video(
+    project_name: str = _PROJECT_ARG,
+    draft: bool = typer.Option(False, "--draft", help="不调 AI，用本地贪心排片"),
+    provider: str | None = typer.Option(None, "--provider", help="临时指定 provider"),
+    subs: str | None = typer.Option(None, "--subs", help="字幕：burn | none"),
+) -> None:
+    """第二步：按（改过的）脚本排片并出片。"""
+    from .pipeline import pipeline_make_video
+
+    if subs is not None and subs not in ("burn", "none"):
+        _fail("--subs 只能是 burn 或 none")
+        return
+
+    project, cfg = _load(
+        project_name,
+        provider=provider,
+        subtitles=subs,
+        mode="api" if provider is not None else None,
     )
+    try:
+        result = pipeline_make_video(project, cfg, draft=draft, on_progress=_progress)
+    except (FFmpegError, RuntimeError) as exc:
+        _fail(str(exc))
+        return
+
+    console.print(f"\n[green]出片完成[/green] {result.video}（{result.duration:.1f}s）")
+    if result.changed_segments:
+        console.print(
+            f"  回填了第 {'、'.join(map(str, result.changed_segments))} 段的文字改动"
+        )
+    if result.fixed_segments:
+        console.print(
+            f"  [yellow]自动修正了第 {'、'.join(map(str, result.fixed_segments))} 段的时长[/yellow]"
+        )
+    console.print(f"  {result.usage_text}")
+    console.print(f"  文稿：{project.out_script_md}")
+    console.print(f"  字幕：{project.out_srt}")
+    _print_warnings(result.warnings + [str(i) for i in result.issues])
 
 
 @app.command("plan")
