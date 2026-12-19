@@ -242,6 +242,36 @@ def ffmpeg_probe(path: Path, cfg: IngestConfig) -> MediaInfo:
     )
 
 
+def ffmpeg_probe_duration(path: Path, timeout: int = 60) -> float:
+    """只读时长，不要求文件里有视频轨。
+
+    ffmpeg_probe 是给素材用的，没有视频轨会报错；配音是纯音频，用这个。
+
+    参数：
+        path:    媒体文件
+        timeout: 超时秒数
+    返回：时长（秒）
+    抛出：FFmpegError（读不出时长）
+    """
+    cmd = [
+        "ffprobe",
+        "-v", "error",
+        "-show_entries", "format=duration",
+        "-print_format", "json",
+        str(path),
+    ]
+    proc = _run(cmd, timeout, f"ffprobe {path.name}")
+    try:
+        data = json.loads(proc.stdout)
+        duration = float(data.get("format", {}).get("duration") or 0.0)
+    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+        raise FFmpegError(f"{path.name} 时长读不出来") from exc
+
+    if duration <= 0:
+        raise FFmpegError(f"{path.name} 时长为 0，文件可能损坏")
+    return duration
+
+
 def _even_at_least(value: float, floor: int) -> int:
     """向上取到不小于 floor 的偶数：H.264 的 yuv420p 要求宽高都是偶数。"""
     out = int(-(-value // 1))  # ceil
@@ -521,6 +551,8 @@ def ffmpeg_render_edl(
     cfg: RenderConfig,
     ass_path: Path | None = None,
     height: int | None = None,
+    voice_paths: list[Path] | None = None,
+    ambient_duck: float = -12.0,
 ) -> None:
     """按 EDL 裁剪、拼接、可选烧字幕，一次 FFmpeg 调用出片。
 
@@ -531,11 +563,20 @@ def ffmpeg_render_edl(
         cfg:           render 配置
         ass_path:      要烧进画面的 ASS 字幕；None 时不烧（调用方按 cfg.subtitles 决定传不传）
         height:        输出高度；给了就额外缩放（低清预览用）
+        voice_paths:   按段落顺序排好的配音文件；给了就拼成配音轨盖在原声上。
+                       调用方必须保证每段画面时长 == 该段配音时长（voice 模块负责），
+                       所以这里直接顺序拼接，不做对齐
+        ambient_duck:  有配音时把原片环境声再压低多少 dB
     返回：无
     抛出：FFmpegError
     """
     dst.parent.mkdir(parents=True, exist_ok=True)
     input_args, graph, vlabel, alabel = _build_render_graph(edl, proxy_of_shot, cfg)
+
+    voice_files = [p for p in (voice_paths or []) if p.is_file()]
+    voice_base = len(input_args) // 2  # 配音输入排在所有代理文件之后
+    for path in voice_files:
+        input_args += ["-i", str(path)]
 
     tail: list[str] = []
     cur_v = vlabel
@@ -564,6 +605,22 @@ def ffmpeg_render_edl(
         tail.append(f"[{cur_a}]loudnorm=I={cfg.audio_lufs:.1f}:TP=-2.0:LRA=11[la]")
         cur_a = "la"
 
+    if voice_files:
+        # 配音轨：按段落顺序拼接。每段画面已经和它的配音等长，所以不用补静音
+        for i in range(len(voice_files)):
+            tail.append(
+                f"[{voice_base + i}:a]aresample=48000,aformat=channel_layouts=stereo[vo{i}]"
+            )
+        joined = "".join(f"[vo{i}]" for i in range(len(voice_files)))
+        if len(voice_files) > 1:
+            tail.append(f"{joined}concat=n={len(voice_files)}:v=0:a=1[voice]")
+        else:
+            tail.append(f"{joined}anull[voice]")
+        # 环境声再压一档给人声让路；normalize=0 避免 amix 把总音量砍半
+        tail.append(f"[{cur_a}]volume={ambient_duck:.1f}dB[duck]")
+        tail.append("[duck][voice]amix=inputs=2:duration=longest:normalize=0[mixed]")
+        cur_a = "mixed"
+
     full_graph = ";".join([graph, *tail]) if tail else graph
 
     cmd = ["ffmpeg", "-y", "-v", "error", "-nostdin", *input_args]
@@ -579,6 +636,33 @@ def ffmpeg_render_edl(
         str(dst),
     ]
     _run(cmd, cfg.render_timeout, f"出片 {dst.name}")
+
+
+def ffmpeg_make_test_audio(
+    dst: Path,
+    duration: float,
+    frequency: int = 440,
+    timeout: int = 60,
+) -> None:
+    """生成一段测试音频，供配音回填的测试使用。
+
+    参数：
+        dst:       输出文件
+        duration:  时长（秒）
+        frequency: 正弦波频率，调不同值方便分辨是哪一段
+        timeout:   超时秒数
+    返回：无
+    抛出：FFmpegError
+    """
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        "ffmpeg", "-y", "-v", "error", "-nostdin",
+        "-f", "lavfi",
+        "-i", f"sine=frequency={frequency}:duration={duration}",
+        "-c:a", "aac",
+        str(dst),
+    ]
+    _run(cmd, timeout, f"生成测试音频 {dst.name}")
 
 
 def ffmpeg_make_test_clip(

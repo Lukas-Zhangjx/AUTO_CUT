@@ -89,6 +89,15 @@ class ReviewConfig:
 
 
 @dataclass(frozen=True)
+class VoiceConfig:
+    """配音回填：按真实音频时长重排画面。"""
+
+    ambient_duck: float = -12.0   # 有配音时环境声再压低多少 dB
+    max_stretch: float = 2.5      # 单段画面相对原时长最多伸缩几倍，超了就报出来
+    probe_timeout: int = 60
+
+
+@dataclass(frozen=True)
 class RenderConfig:
     subtitles: str = "burn"          # burn | none
     transition: str = "cut"          # cut | xfade
@@ -135,6 +144,7 @@ class Config:
     plan: PlanConfig = field(default_factory=PlanConfig)
     review: ReviewConfig = field(default_factory=ReviewConfig)
     render: RenderConfig = field(default_factory=RenderConfig)
+    voice: VoiceConfig = field(default_factory=VoiceConfig)
     llm: LlmConfig = field(default_factory=LlmConfig)
 
 
@@ -146,6 +156,7 @@ _SECTION_TYPES = {
     "plan": PlanConfig,
     "review": ReviewConfig,
     "render": RenderConfig,
+    "voice": VoiceConfig,
 }
 
 
@@ -268,6 +279,7 @@ def config_override(cfg: Config, **overrides: Any) -> Config:
         plan=cfg.plan,
         review=cfg.review,
         render=render_c,
+        voice=cfg.voice,
         llm=llm,
     )
     _validate(new)

@@ -122,6 +122,33 @@ Agent 模式下就跟 Claude 说「出片」。
 
 只想回填不想出片，用 `autocut sync <项目>`。
 
+### 4. 第三步（可选）：配音对齐
+
+出片后把配音按段号放进 `voice/`，然后：
+
+```bash
+autocut voice 2026-12-supermarkt
+```
+
+**画面会按每段配音的真实长度重剪**，字幕时间码也跟着走。自己录音和用 TTS
+（剪映、火山引擎之类）走的是同一条路，区别只在音频哪来的。
+
+```
+projects/2026-12-supermarkt/voice/
+├── 01.m4a      # 段号对应 review/script.md 里的 [1]
+├── 02.m4a
+└── ...
+```
+
+文件名带段号就行，`01.m4a`、`1.wav`、`seg_03.mp3` 都认，支持 m4a/mp3/wav/aac/flac。
+
+为什么需要这一步：流水线按每秒 4 个汉字估时长，真念起来一定不是这个数。
+剪映这类工具**不会**把语音拉伸去填满字幕格子——它按自然语速念，生成多长就是多长。
+所以声画必然越走越偏，除非反过来让画面迁就声音。
+
+某段配音比画面长时，程序会先把这段画面放宽到镜头全长（吃掉 `usable` 掐掉的部分），
+还不够就从没用过的镜头里补一个。素材实在不够会明确告诉你是哪几段。
+
 ## 命令
 
 | 命令 | 作用 |
@@ -132,6 +159,7 @@ Agent 模式下就跟 Claude 说「出片」。
 | `autocut script <项目>` | **第一步**：出脚本，停下来等你改 |
 | `autocut video <项目>` | **第二步**：按（改过的）脚本排片并出片 |
 | `autocut sync <项目>` | 把 review/script.md 的改动回填进 work/script.json |
+| `autocut voice <项目>` | 按 voice/ 下的真实配音重排画面并出片 |
 | `autocut run <项目>` | 不分阶段，一口气跑到审稿（旧的一体式流程） |
 | `autocut render <项目> [--subs burn\|none]` | 读取修改后的文稿和 EDL，出成片 |
 | `autocut plan <项目> [--only 3]` | 重排全部或某一段的画面 |
@@ -178,6 +206,7 @@ projects/2026-12-supermarkt/
 ├── clips/
 ├── cache/        # proxy/、frames/、分析缓存
 ├── work/         # ingest.json、analysis.json、script.json、edl.json、tasks/
+├── voice/        # 配音，按段号命名：01.m4a、02.m4a……（可选）
 ├── review/       # script.md、plan.md、preview.mp4
 ├── logs/         # usage.jsonl（API 模式的 token 用量）
 └── output/       # rough_cut.mp4、script.md、script.srt、edl.json
@@ -220,8 +249,8 @@ Gemini 免费档的数据可能被 Google 用于改进产品，免费额度也�
 
 ## 还没有的
 
-配音（TTS 或声音克隆）、BGM 卡点、图形界面。v1 已经把文稿按段落对齐到画面，
-之后自己录音回填或接 TTS 都能直接接上。
+调用 TTS 生成配音（现在要你自己把音频放进 `voice/`，程序不替你生成）、
+BGM 卡点、图形界面。
 
 ## 开发
 

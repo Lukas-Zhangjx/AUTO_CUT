@@ -76,3 +76,8 @@ base_url = "https://api.deepseek.com"
 
 [llm.claude]
 model = "claude-sonnet-5-5"
+
+[voice]
+ambient_duck = -12.0          # 有配音时把原片环境声再压低多少 dB
+max_stretch = 2.5             # 单段画面相对原时长最多伸缩几倍，超了会报出来
+probe_timeout = 60

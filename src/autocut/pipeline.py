@@ -605,6 +605,52 @@ def pipeline_make_video(
     )
 
 
+def pipeline_voice_reflow(
+    project: ProjectPaths,
+    cfg: Config,
+    render: bool = True,
+    on_progress: ProgressFn | None = None,
+) -> "VoiceReflowResult":
+    """按 voice/ 下的真实配音重排画面，并可选地直接出片。
+
+    这是「画面迁就声音」那条路：录好的音或 TTS 生成的音有多长，
+    对应那段画面就剪多长，所以声画严丝合缝。
+
+    参数：
+        project:     项目路径
+        cfg:         全部配置
+        render:      True 时重排完直接出片
+        on_progress: 进度回调
+    返回：VoiceReflowResult
+    抛出：VoiceError、PipelineError、FFmpegError
+    """
+    from .models import Analysis, models_load_json
+    from .plan import plan_load
+    from .render import render_run
+    from .voice import voice_reflow, voice_save, voice_track_paths
+
+    if not project.analysis_json.is_file():
+        raise PipelineError(f"缺少 {project.analysis_json.name}，请先跑第一步")
+    analysis = models_load_json(Analysis, project.analysis_json)
+    script = script_load(project)
+    edl = plan_load(project)
+
+    _say(on_progress, "读配音时长并重排画面")
+    result = voice_reflow(project, script, edl, analysis, cfg)
+    voice_save(project, result)
+
+    if render:
+        paths = voice_track_paths(result, result.script)
+        if paths is None:
+            _say(on_progress, "有段落缺配音，这次不混配音轨")
+        _say(on_progress, "出片")
+        render_run(
+            project, cfg, on_progress=on_progress, sync_script=False, voice_paths=paths
+        )
+
+    return result
+
+
 def pipeline_run(
     project: ProjectPaths,
     cfg: Config,
@@ -671,6 +717,7 @@ __all__ = [
     "VideoPhaseResult",
     "pipeline_make_video",
     "pipeline_sync_script",
+    "pipeline_voice_reflow",
     "pipeline_write_script",
     "RunResult",
     "pipeline_analyze_api",

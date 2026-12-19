@@ -19,6 +19,9 @@ from pathlib import Path
 
 VIDEO_SUFFIXES = (".mp4", ".mov", ".m4v")
 
+# 配音音频支持的格式；m4a 是 iPhone 语音备忘录和剪映导出的默认格式
+AUDIO_SUFFIXES = (".m4a", ".mp3", ".wav", ".aac", ".flac")
+
 
 class ProjectNotFoundError(FileNotFoundError):
     """项目文件夹不存在时抛出，消息里带上已有项目列表。"""
@@ -59,6 +62,11 @@ class ProjectPaths:
     @property
     def tasks_dir(self) -> Path:
         return self.work / "tasks"
+
+    @property
+    def voice(self) -> Path:
+        """按段落放的配音音频，文件名就是段号：01.m4a、02.wav……"""
+        return self.root / "voice"
 
     @property
     def review(self) -> Path:
@@ -146,6 +154,7 @@ class ProjectPaths:
             self.frames_dir,
             self.analysis_cache_dir,
             self.tasks_dir,
+            self.voice,
             self.review,
             self.output,
             self.logs,

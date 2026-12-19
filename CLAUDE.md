@@ -48,6 +48,14 @@ AutoCut 把一个文件夹里的多个空镜片段，自动粗剪成一条 2 分
    运行 `autocut validate edl <项目>`；不通过就按报错修改，直到通过。
 6. 运行 `autocut render <项目>` 出片。
 
+### 第三阶段（可选）：配音对齐
+
+用户把配音按段号放进 `voice/`（01.m4a、02.m4a……）后，运行 `autocut voice <项目>`。
+画面会按每段配音的真实长度重剪，字幕时间码跟着走。
+
+这一步存在的原因：估时是每秒 4 个汉字，真念起来一定不是这个数；剪映之类的 TTS
+不会把语音拉伸去填满字幕格子。所以到了配音环节，关系要反过来——画面迁就声音。
+
 用户在 `review/script.md` 上直接改了文字的话，先运行 `autocut sync <项目>` 回填，
 再排画面——否则排的还是改之前的稿子。
 
@@ -97,7 +105,8 @@ AutoCut 把一个文件夹里的多个空镜片段，自动粗剪成一条 2 分
   * `ingest.py` `analyze.py` `script.py` `plan.py` `review.py` `render.py` — 六个流水线步骤
   * `models.py` — Pydantic 数据模型，所有落盘 JSON 的唯一定义处
   * `ffmpeg.py` — 所有 FFmpeg / ffprobe 调用的唯一封装层
-  * `config.py` `paths.py` `cache.py` `tasks.py` `validate.py` — 基础设施
+  * `voice.py` — 配音回填：按真实音频时长重排画面
+  * `config.py` `paths.py` `cache.py` `brief.py` `validate.py` — 基础设施
   * `llm/` — API 模式的模型调用，`base.py` 定义接口，每个 provider 一个文件
 * `cli.py` 只做「组装」：解析参数、调用各模块的公开函数、打印结果，不实现具体业务逻辑
 * 模块之间只能通过公开函数交互，禁止 import 对方的私有名（`_` 开头）
