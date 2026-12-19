@@ -223,6 +223,13 @@ class ScriptSegment(_Base):
     text: str = Field(min_length=1)
     est_duration: float = Field(gt=0.0, description="预计朗读时长，按 chars_per_sec 估算")
     visual_hint: str = Field(default="", description="这一段想配的画面类型")
+    shot_id: str = Field(
+        default="",
+        description=(
+            "这一段打算配哪个镜头。写稿时就要指定，逼模型为每句话找到真实存在的画面；"
+            "空字符串表示没指定，校验时会报出来"
+        ),
+    )
 
 
 class Script(_Base):

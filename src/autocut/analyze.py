@@ -14,6 +14,7 @@ API 模式下由 llm/ 下的 provider 填。
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -35,11 +36,17 @@ from .models import (
 )
 from .paths import ProjectPaths
 
-# 拉普拉斯方差到此值即认为完全清晰；用于把方差归一化到 0..1 的模糊分
-_SHARP_VARIANCE = 500.0
-
-# 相邻帧平均绝对差到此值即认为抖到满分
-_SHAKE_SCALE = 40.0
+# 归一化用对数刻度，不用线性。
+#
+# 原因是实测出来的：圣诞市场的夜景素材，拉普拉斯方差落在 21–67 之间，
+# 线性除以 500 的话七段全挤在 0.87–0.96，看着像"全糊"，实际画面是清楚的，
+# 而且彼此分不开；帧差除以 40 则有两段直接爆到 1.0，排片拿它排不出先后。
+# 对数刻度把同一批素材拉开到 0.45–0.60 和 0.57–0.80，且不再触顶。
+#
+# 这两个参考值是"好到顶"的量级，不是"典型值"：白天手持的清晰素材方差轻松过千，
+# 留足余量才不会在光线好的素材上又挤成一团。
+_SHARP_VARIANCE = 2000.0
+_SHAKE_SCALE = 120.0
 
 # 算抖动分时在镜头里取几帧
 _SHAKE_SAMPLES = 8
@@ -143,6 +150,27 @@ def _require_cv2() -> Any:
     return cv2
 
 
+def _log_score(value: float, reference: float) -> float:
+    """把一个非负测量值压到 0..1，用对数刻度。
+
+    线性归一化在这里不好用：真实素材的量级跨度很大，暗光场景集中在低端、
+    挤成一团分不开，亮场景又很容易触顶。对数刻度两头都留得住区分度。
+
+    参数：
+        value:     测量值（拉普拉斯方差、帧差等），负数按 0 处理
+        reference: 映射到 1.0 的参考量级
+    返回：0..1 的分数
+
+    >>> round(_log_score(0.0, 100.0), 3)
+    0.0
+    >>> _log_score(100.0, 100.0)
+    1.0
+    """
+    if reference <= 0:
+        raise ValueError("reference 必须大于 0")
+    return min(math.log1p(max(value, 0.0)) / math.log1p(reference), 1.0)
+
+
 def _read_gray(cv2: Any, cap: Any, time_s: float) -> Any:
     """从已打开的视频里读某个时间点的灰度帧，读不到返回 None。"""
     cap.set(cv2.CAP_PROP_POS_MSEC, time_s * 1000.0)
@@ -180,15 +208,15 @@ def analyze_shot_metrics(proxy: Path, start: float, end: float) -> ShotMetrics:
             return ShotMetrics(blur=0.5, shake=0.5)
 
         variances = [float(cv2.Laplacian(g, cv2.CV_64F).var()) for g in grays]
-        sharpest = max(variances)
-        blur = 1.0 - min(sharpest / _SHARP_VARIANCE, 1.0)
+        # 取最清楚的那一帧代表这个镜头：镜头里总有几帧在对焦或晃
+        blur = 1.0 - _log_score(max(variances), _SHARP_VARIANCE)
 
         if len(grays) >= 2:
             diffs = [
                 float(np.mean(cv2.absdiff(grays[i - 1], grays[i])))
                 for i in range(1, len(grays))
             ]
-            shake = min(float(np.mean(diffs)) / _SHAKE_SCALE, 1.0)
+            shake = _log_score(float(np.mean(diffs)), _SHAKE_SCALE)
         else:
             shake = 0.0
 
