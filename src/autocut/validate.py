@@ -133,10 +133,66 @@ def validate_analysis(project: ProjectPaths, cfg: Config) -> ValidateResult:
     return ValidateResult("analysis", not errors, errors, warnings)
 
 
+def _check_segment_shots(project: ProjectPaths, script: Script, cfg: Config) -> list[str]:
+    """核对每段指定的 shot_id 是否真实存在、可用时长够不够。
+
+    analysis.json 还没写出来时跳过这项（写稿前就想校验格式是合理的）。
+
+    参数：
+        project: 项目路径
+        script:  口播稿
+        cfg:     全部配置
+    返回：错误列表
+    """
+    if not project.analysis_json.is_file():
+        return []
+
+    try:
+        analysis = models_load_json(Analysis, project.analysis_json)
+    except ValidationError:
+        # analysis.json 本身的问题由 validate_analysis 去报，这里不重复
+        return []
+
+    from .script import script_usable_seconds_of
+
+    known = {s.shot_id: s for s in analysis.shots()}
+    errors: list[str] = []
+
+    for seg in script.segments:
+        if not seg.shot_id:
+            errors.append(
+                f"第 {seg.seg_id} 段没写 shot_id。每段都要指定打算配哪个镜头，"
+                f"找不到合适的镜头就把这一段删掉，不要写素材里没有的内容"
+            )
+            continue
+
+        shot = known.get(seg.shot_id)
+        if shot is None:
+            errors.append(
+                f"第 {seg.seg_id} 段的 shot_id «{seg.shot_id}» 不存在；"
+                f"可选：{'、'.join(sorted(known)) or '（没有镜头）'}"
+            )
+            continue
+
+        usable = script_usable_seconds_of(shot)
+        if usable + 0.01 < min(seg.est_duration, cfg.plan.min_cut):
+            errors.append(
+                f"第 {seg.seg_id} 段要 {seg.est_duration:.1f}s，"
+                f"但 «{seg.shot_id}» 只有 {usable:.1f}s 可用，配不上"
+            )
+
+    return errors
+
+
 def validate_script(project: ProjectPaths, cfg: Config) -> ValidateResult:
     """校验 work/script.json。
 
-    检查段号连续、文字非空、估时与本地算法是否接近、全片时长是否超限。
+    检查段号连续、文字非空、估时与本地算法是否接近、全片时长是否超限，
+    以及每一段有没有指到一个真实存在的镜头。
+
+    最后这条是治幻觉的：模型写过「吃完就去退杯」，可素材里根本没有退杯子的画面，
+    它自己给的 visual_hint 还是「店员分装烤肠」，自相矛盾。逼它为每段写一个
+    `shot_id`，并在这里核对镜头是否存在、素材够不够长，能把一部分无中生有挡下来。
 
     参数：
         project: 项目路径
@@ -170,6 +226,7 @@ def validate_script(project: ProjectPaths, cfg: Config) -> ValidateResult:
         if not seg.visual_hint.strip():
             warnings.append(f"第 {seg.seg_id} 段没写 visual_hint，排片时少一条线索")
 
+    errors += _check_segment_shots(project, script, cfg)
     warnings += script_check_duration(script, cfg.script)
     if script.total_duration() > cfg.script.max_duration:
         errors.append(

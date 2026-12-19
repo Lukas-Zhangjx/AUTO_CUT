@@ -80,6 +80,8 @@ def plan_context(script: Script, analysis: Analysis, cfg: Config) -> dict:
             "text": seg.text,
             "est_duration": seg.est_duration,
             "visual_hint": seg.visual_hint,
+            # 写稿时就为这段挑好的镜头；没有特别理由就用它，保证画面和文字是对的
+            "intended_shot_id": seg.shot_id,
         }
         for seg in script.segments
     ]

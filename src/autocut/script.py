@@ -189,6 +189,7 @@ def script_normalize(script: Script, cfg: ScriptConfig) -> Script:
             text=seg.text.strip(),
             est_duration=script_estimate_duration(seg.text, cps),
             visual_hint=seg.visual_hint,
+            shot_id=seg.shot_id,
         )
         for i, seg in enumerate(script.segments, start=1)
         if seg.text.strip()
@@ -241,6 +242,8 @@ def script_draft(project: ProjectPaths, analysis: Analysis, cfg: Config) -> Scri
                 text=text,
                 est_duration=script_estimate_duration(text, cps),
                 visual_hint=shot.summary,
+                # 草稿本来就是一个镜头一段，天然对得上
+                shot_id=shot.shot_id,
             )
         )
 
@@ -412,6 +415,7 @@ def script_apply_markdown(script: Script, md_text: str, cfg: ScriptConfig) -> tu
                 text=new_text,
                 est_duration=script_estimate_duration(new_text, script.chars_per_sec),
                 visual_hint=seg.visual_hint,
+                shot_id=seg.shot_id,
             )
         )
 
