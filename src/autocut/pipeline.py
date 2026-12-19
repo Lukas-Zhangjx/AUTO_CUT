@@ -44,11 +44,14 @@ from .plan import (
 from .prompts import prompts_read, prompts_style, prompts_version
 from .review import review_build
 from .script import (
+    script_check_duration,
     script_context,
     script_draft,
+    script_footage_budget,
     script_load,
     script_normalize,
     script_save,
+    script_to_markdown,
 )
 
 ProgressFn = Callable[[str], None]
@@ -413,6 +416,195 @@ def pipeline_draft_local(
 # --------------------------------------------------------------------------
 
 
+@dataclass
+class ScriptPhaseResult:
+    """第一步（出脚本）的结果。"""
+
+    script: Script
+    script_md: str
+    budget: dict
+    warnings: list[str]
+    usage_text: str
+
+
+@dataclass
+class VideoPhaseResult:
+    """第二步（出片）的结果。"""
+
+    script: Script
+    edl: Edl
+    changed_segments: list[int]
+    issues: list[PlanIssue]
+    fixed_segments: list[int]
+    video: str
+    duration: float
+    warnings: list[str]
+    usage_text: str
+
+
+def pipeline_write_script(
+    project: ProjectPaths,
+    cfg: Config,
+    force: bool = False,
+    draft: bool = False,
+    on_progress: ProgressFn | None = None,
+) -> ScriptPhaseResult:
+    """第一步：出脚本，停下来等人改。
+
+    API 模式会跑完 prepare → analyze → script；Agent 模式只认已有的
+    work/script.json（那是 Claude Code 自己写的），只负责把它渲染成
+    review/script.md 供人阅读和编辑。
+
+    两种模式最后都落到同一个产物：review/script.md。改它，再跑第二步。
+
+    参数：
+        project:     项目路径
+        cfg:         全部配置
+        force:       忽略缓存重做
+        draft:       不调 AI，用本地规则拼草稿
+        on_progress: 进度回调
+    返回：ScriptPhaseResult
+    抛出：PipelineError、LlmError、FFmpegError
+    """
+    from .models import Analysis, models_load_json
+
+    warnings: list[str] = []
+    spent: list[Usage] = []
+
+    if cfg.run.mode == "api" or draft:
+        pipeline_prepare(project, cfg, force=force, on_progress=on_progress)
+        if draft:
+            analysis, script, _ = pipeline_draft_local(project, cfg, on_progress=on_progress)
+        else:
+            analysis = pipeline_analyze_api(
+                project, cfg, force=force, on_progress=on_progress, usage_sink=spent
+            )
+            script = pipeline_script_api(
+                project, cfg, on_progress=on_progress, usage_sink=spent
+            )
+    else:
+        # Agent 模式：analysis.json 和 script.json 由 Claude Code 写
+        if not project.analysis_json.is_file():
+            raise PipelineError(
+                f"缺少 {project.analysis_json.name}。Agent 模式请先运行 "
+                f"autocut prepare {project.root.name}，看帧图写 analysis.json。"
+            )
+        analysis = models_load_json(Analysis, project.analysis_json)
+        script = script_load(project)
+
+    budget = script_footage_budget(analysis, cfg)
+    over = script.total_duration() - budget["max_script_seconds"]
+    if over > 0.5:
+        warnings.append(
+            f"稿子 {script.total_duration():.1f}s 超过素材能撑的 "
+            f"{budget['max_script_seconds']:.1f}s（超 {over:.1f}s），"
+            f"排片会放不下；删几句，或者开 reuse_shots 允许重复用镜头"
+        )
+    if len(script.segments) > budget["max_segments"]:
+        warnings.append(
+            f"稿子 {len(script.segments)} 段，超过素材能配的 {budget['max_segments']} 段"
+        )
+    warnings += script_check_duration(script, cfg.script)
+
+    _say(on_progress, "写 review/script.md")
+    project.review.mkdir(parents=True, exist_ok=True)
+    markdown = script_to_markdown(script, analysis, None)
+    project.review_script_md.write_text(markdown, encoding="utf-8")
+
+    return ScriptPhaseResult(
+        script=script,
+        script_md=str(project.review_script_md),
+        budget=budget,
+        warnings=warnings,
+        usage_text=usage_summary(spent),
+    )
+
+
+def pipeline_sync_script(
+    project: ProjectPaths,
+    cfg: Config,
+    on_progress: ProgressFn | None = None,
+) -> tuple[Script, list[int]]:
+    """把 review/script.md 上的人工改动回填进 work/script.json。
+
+    第二步开始前必须先做这件事，否则排片排的还是改之前的稿子。
+
+    参数：
+        project:     项目路径
+        cfg:         全部配置
+        on_progress: 进度回调
+    返回：(回填并重算估时后的 Script, 文字有改动的段号)
+    抛出：ScriptError
+    """
+    from .render import render_sync_script_md
+
+    _say(on_progress, "回填 review/script.md 的改动")
+    script = script_load(project)
+    return render_sync_script_md(project, script, cfg)
+
+
+def pipeline_make_video(
+    project: ProjectPaths,
+    cfg: Config,
+    draft: bool = False,
+    on_progress: ProgressFn | None = None,
+) -> VideoPhaseResult:
+    """第二步：按（可能被改过的）脚本排片并出片。
+
+    先回填 review/script.md，再排画面，最后出成片。
+    Agent 模式下 edl.json 由 Claude Code 写，本函数只认已有的那份。
+
+    参数：
+        project:     项目路径
+        cfg:         全部配置
+        draft:       不调 AI，用本地贪心排片
+        on_progress: 进度回调
+    返回：VideoPhaseResult
+    抛出：PipelineError、LlmError、FFmpegError、RenderError
+    """
+    from .models import Analysis, models_load_json
+    from .plan import plan_load
+    from .render import render_run
+
+    script, changed = pipeline_sync_script(project, cfg, on_progress=on_progress)
+
+    if not project.analysis_json.is_file():
+        raise PipelineError(f"缺少 {project.analysis_json.name}，请先跑第一步")
+    analysis = models_load_json(Analysis, project.analysis_json)
+
+    spent: list[Usage] = []
+    fixed: list[int] = []
+    if draft:
+        _say(on_progress, "本地贪心排片")
+        edl = plan_draft(script, analysis, cfg)
+        plan_save(edl, project.edl_json)
+        issues = plan_validate(edl, script, analysis, cfg.plan)
+    elif cfg.run.mode == "api":
+        edl, issues, fixed = pipeline_plan_api(
+            project, cfg, on_progress=on_progress, usage_sink=spent
+        )
+    else:
+        # Agent 模式：edl.json 由 Claude Code 写
+        edl = plan_load(project)
+        issues = plan_validate(edl, script, analysis, cfg.plan)
+
+    _say(on_progress, "出片")
+    # 上面 pipeline_sync_script 已经回填过了，不要再做一次
+    rendered = render_run(project, cfg, on_progress=on_progress, sync_script=False)
+
+    return VideoPhaseResult(
+        script=script,
+        edl=edl,
+        changed_segments=changed,
+        issues=issues,
+        fixed_segments=fixed,
+        video=rendered.video,
+        duration=rendered.duration,
+        warnings=rendered.warnings,
+        usage_text=usage_summary(spent),
+    )
+
+
 def pipeline_run(
     project: ProjectPaths,
     cfg: Config,
@@ -475,6 +667,11 @@ def pipeline_run(
 
 __all__ = [
     "PipelineError",
+    "ScriptPhaseResult",
+    "VideoPhaseResult",
+    "pipeline_make_video",
+    "pipeline_sync_script",
+    "pipeline_write_script",
     "RunResult",
     "pipeline_analyze_api",
     "pipeline_draft_local",

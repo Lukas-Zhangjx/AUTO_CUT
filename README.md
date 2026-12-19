@@ -11,7 +11,7 @@ AutoCut 把多个短片段合成一条完整视频，并且**以文稿为主线�
 |  | Agent 模式（默认） | API 模式 |
 | --- | --- | --- |
 | 谁当 AI | 仓库里的 Claude Code，直接看帧图、写 JSON | 程序调用云端 API：Gemini（默认）、DeepSeek、Claude |
-| 怎么启动 | 在仓库打开 Claude Code，说「剪 超市比价」 | `autocut run 超市比价` |
+| 怎么启动 | 在仓库打开 Claude Code，说「剪 超市比价」 | `autocut script` → 改稿 → `autocut video` |
 | API key | 不需要，用 Claude 订阅额度 | 需要对应模型的 key |
 | 适合 | 日常出片、边剪边聊着改稿 | 无人值守、批量跑 |
 | 实际剪辑 | FFmpeg 按 `edl.json` 执行 | 同左 |
@@ -87,39 +87,40 @@ projects/2026-12-supermarkt/
 目标时长：60 秒
 ```
 
-### 2. 剪
+### 2. 第一步：出脚本
 
 **Agent 模式**：在仓库里打开 Claude Code，说
 
 > 剪 2026-12-supermarkt
 
-它会按 [CLAUDE.md](CLAUDE.md) 走完六步，到审稿那一步停下等你确认。
-说「自动剪 XX」则跳过确认直接出片。
+它会看帧图、写口播稿，然后**停下来把脚本贴给你**，等你改。
 
 **API 模式**：
 
 ```bash
-autocut run 2026-12-supermarkt --provider gemini
+autocut script 2026-12-supermarkt --provider gemini
 ```
 
-### 3. 确认与出片
+两种模式都产出 `review/script.md`——带时间码的口播稿，**直接改里面的文字即可**，
+段号 `[n]` 不要动。
 
-流程会在审稿处暂停，产出三样东西：
+脚本这一步会先算**素材预算**：可用画面总秒数决定稿子最长能写多少。
+不允许复用镜头时，稿子超过素材长度，后面排片必然放不下，所以这一步就会警告你。
 
-- `review/script.md` — 带时间码的口播稿，**直接改里面的文字即可**，段号 `[n]` 不要动
-- `review/plan.md` — 每段用了哪些镜头、几秒到几秒，被自动修正过的段会标出来
-- `review/preview.mp4` — 540p 低清预览，方便手机上快速看
+### 3. 第二步：出片
 
-改完运行：
+改完脚本后：
 
 ```bash
-autocut render 2026-12-supermarkt
+autocut video 2026-12-supermarkt --provider gemini
 ```
+
+它会先回填你改的文字，重算每段时长，再排画面、出片。
+Agent 模式下就跟 Claude 说「出片」。
 
 产物都在 `output/` 下：`rough_cut.mp4`（1080×1920）、`script.md`、`script.srt`、`edl.json`。
 
-改了文字后 render 会重新估算该段时长；和画面差超过 0.5 秒会提示你运行
-`autocut plan <项目> --only <段号>` 重排这一段。
+只想回填不想出片，用 `autocut sync <项目>`。
 
 ## 命令
 
@@ -128,9 +129,11 @@ autocut render 2026-12-supermarkt
 | `autocut new <名称>` | 建项目文件夹和空的 brief.txt |
 | `autocut demo <名称>` | 生成一个带合成素材的示例项目，没素材也能先试跑 |
 | `autocut projects` | 列出已有项目和各自进行到哪一步 |
-| `autocut run <项目>` | 一次跑完 ingest → analyze → script → plan → review，然后停下等确认 |
+| `autocut script <项目>` | **第一步**：出脚本，停下来等你改 |
+| `autocut video <项目>` | **第二步**：按（改过的）脚本排片并出片 |
+| `autocut sync <项目>` | 把 review/script.md 的改动回填进 work/script.json |
+| `autocut run <项目>` | 不分阶段，一口气跑到审稿（旧的一体式流程） |
 | `autocut render <项目> [--subs burn\|none]` | 读取修改后的文稿和 EDL，出成片 |
-| `autocut script <项目> [--style 自嘲]` | 只重写文稿（不重新看图） |
 | `autocut plan <项目> [--only 3]` | 重排全部或某一段的画面 |
 | `autocut analyze <项目> [--force]` | 重新分析素材 |
 | `autocut doctor` | 检查运行环境 |
@@ -160,10 +163,14 @@ autocut render 试一下
 ## 流程与产物
 
 ```
-ingest → analyze → script → plan → review ⏸ → render
+第一步  ingest → analyze → script → ⏸ 你改稿
+第二步  sync → plan → render
 ```
 
-前四步的结果都会落盘并缓存，所以改稿、重排不会重新付费看图。
+停在脚本这一步是故意的：脚本错了，后面排片、出片全白费，
+而脚本是整条链路上最便宜、最好改的东西。
+
+前几步的结果都会落盘并缓存，所以改稿、重排不会重新付费看图。
 
 ```
 projects/2026-12-supermarkt/
