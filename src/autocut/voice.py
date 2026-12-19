@@ -256,26 +256,29 @@ def _fill_from_spare_shot(
     analysis: Analysis,
     used: set[str],
     cfg: Config,
+    allow_reuse: bool = False,
 ) -> Cut | None:
-    """从还没用过的镜头里挑一个，切出一段补足缺口。
+    """挑一个镜头切出一段补足缺口。
 
-    挑的是可用时长够、画质最好的那个。
+    优先用还没用过的镜头；`allow_reuse` 为真时退而求其次，允许复用已经用过的。
+    复用确实不理想，但比成片末尾有声无画强——`reuse_shots` 是偏好，不是硬约束。
+    两种情况下都挑可用时长够、画质最好的那个。
 
     参数：
-        needed:   还差多少秒
-        analysis: 镜头清单
-        used:     已经用掉的 shot_id
-        cfg:      全部配置
+        needed:      还差多少秒
+        analysis:    镜头清单
+        used:        已经用掉的 shot_id
+        cfg:         全部配置
+        allow_reuse: 没有空闲镜头时是否允许复用
     返回：补充的 Cut；没有合适镜头时返回 None
     """
     from .script import script_usable_seconds_of
 
     want = min(max(needed, cfg.plan.min_cut), cfg.plan.max_cut)
-    candidates = [
-        s
-        for s in analysis.shots()
-        if s.shot_id not in used and script_usable_seconds_of(s) >= want - 0.01
-    ]
+    pool = [s for s in analysis.shots() if script_usable_seconds_of(s) >= want - 0.01]
+    candidates = [s for s in pool if s.shot_id not in used]
+    if not candidates and allow_reuse:
+        candidates = pool
     if not candidates:
         return None
 
@@ -296,8 +299,12 @@ def voice_cover_audio(
 ) -> tuple[Edl, list[int]]:
     """让每段画面至少盖住它那段配音，避免有声无画。
 
-    两级兜底：先把已有的 cut 放宽到 usable 之外、镜头之内；还不够就从没用过的
-    镜头里补一个 cut（一段最多 3 个）。都做完仍然不够的段落会被返回，由调用方报给用户。
+    三级兜底，一级比一级退让：
+        1. 把已有的 cut 放宽到 usable 之外、镜头之内（吃掉保守掐掉的部分）
+        2. 从还没用过的镜头里补一个 cut（一段最多 3 个）
+        3. 还不够就复用已经用过的镜头——不理想，但比有声无画强
+
+    都做完仍然不够的段落会被返回，由调用方报给用户。
 
     参数：
         edl:      按配音时长伸缩过的剪辑决策表
@@ -327,14 +334,17 @@ def voice_cover_audio(
                 continue
             cuts[i], gap = _extend_cut(cuts[i], shot, gap, cfg)
 
-        # 二级：从没用过的镜头补一个
-        while gap > cfg.plan.seg_tolerance and len(cuts) < 3:
-            extra = _fill_from_spare_shot(gap, analysis, used, cfg)
-            if extra is None:
+        # 二级：从没用过的镜头补一个；三级：实在没有了就复用，总好过有声无画
+        for allow_reuse in (False, True):
+            while gap > cfg.plan.seg_tolerance and len(cuts) < 3:
+                extra = _fill_from_spare_shot(gap, analysis, used, cfg, allow_reuse)
+                if extra is None:
+                    break
+                cuts.append(extra)
+                used.add(extra.shot_id)
+                gap -= extra.duration
+            if gap <= cfg.plan.seg_tolerance:
                 break
-            cuts.append(extra)
-            used.add(extra.shot_id)
-            gap -= extra.duration
 
         if gap > cfg.plan.seg_tolerance:
             short.append(seg.seg_id)

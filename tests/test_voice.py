@@ -246,3 +246,32 @@ def test_track_paths_refuses_when_a_segment_is_missing() -> None:
         missing=[2], strained=[], warnings=[],
     )
     assert voice_track_paths(result, script) is None
+
+
+def test_cover_reuses_a_shot_rather_than_leaving_audio_bare(cfg: Config) -> None:
+    """镜头全用完时宁可复用，也不要成片末尾有声无画。"""
+    analysis = _analysis()
+    # 两个镜头都已占用，第 2 段还差一截
+    edl = Edl(
+        target_duration=60,
+        segments=[
+            EdlSegment(seg_id=1, cuts=[Cut.model_validate(
+                {"shot_id": "c02_s1", "in": 0.5, "out": 5.5})]),
+            EdlSegment(seg_id=2, cuts=[Cut.model_validate(
+                {"shot_id": "c01_s1", "in": 1.0, "out": 4.0})]),
+        ],
+    )
+    script = Script(
+        title="t", chars_per_sec=4.0,
+        segments=[
+            ScriptSegment(seg_id=1, text="甲", est_duration=5.0, shot_id="c02_s1"),
+            ScriptSegment(seg_id=2, text="乙", est_duration=9.0, shot_id="c01_s1"),
+        ],
+    )
+
+    covered, short = voice_cover_audio(edl, script, analysis, cfg)
+
+    assert short == []
+    assert covered.segments[1].duration() == pytest.approx(9.0, abs=0.05)
+    # 没有空闲镜头，只能复用
+    assert len(covered.segments[1].cuts) >= 2
