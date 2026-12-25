@@ -638,6 +638,86 @@ def ffmpeg_render_edl(
     _run(cmd, cfg.render_timeout, f"出片 {dst.name}")
 
 
+def ffmpeg_detect_silence(
+    path: Path,
+    noise_db: float = -30.0,
+    min_silence: float = 0.25,
+    timeout: int = 300,
+) -> list[tuple[float, float]]:
+    """找出音频里的静音段。
+
+    用来把整条配音轨按停顿切成一句一句——剪映之类的工具只能整条导出，
+    而里面每句话的实际长度和我们给的字幕时间码对不上，只能靠停顿找边界。
+
+    参数：
+        path:        音频或视频文件
+        noise_db:    低于这个响度算静音（dBFS，越接近 0 越严格）
+        min_silence: 至少这么长才算一段停顿（秒）
+        timeout:     超时秒数
+    返回：[(静音起点, 静音终点), ...]，按时间排序
+    抛出：FFmpegError
+    """
+    cmd = [
+        "ffmpeg", "-v", "info", "-nostdin",
+        "-i", str(path),
+        "-af", f"silencedetect=noise={noise_db}dB:d={min_silence}",
+        "-f", "null", "-",
+    ]
+    # silencedetect 把结果打在 stderr 上，而且退出码是 0
+    proc = _run(cmd, timeout, f"检测静音 {path.name}")
+
+    spans: list[tuple[float, float]] = []
+    start: float | None = None
+    for line in proc.stderr.splitlines():
+        if "silence_start:" in line:
+            try:
+                start = float(line.split("silence_start:")[1].split()[0])
+            except (IndexError, ValueError):
+                start = None
+        elif "silence_end:" in line and start is not None:
+            try:
+                end = float(line.split("silence_end:")[1].split()[0])
+            except (IndexError, ValueError):
+                continue
+            spans.append((start, end))
+            start = None
+
+    # 结尾的静音没有 silence_end，补上
+    if start is not None:
+        spans.append((start, ffmpeg_probe_duration(path, timeout)))
+    return spans
+
+
+def ffmpeg_cut_audio(
+    src: Path,
+    dst: Path,
+    start: float,
+    end: float,
+    timeout: int = 120,
+) -> None:
+    """从音频里切出一段。
+
+    参数：
+        src:     源音频
+        dst:     输出文件
+        start:   起点（秒）
+        end:     终点（秒）
+        timeout: 超时秒数
+    返回：无
+    抛出：FFmpegError
+    """
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        "ffmpeg", "-y", "-v", "error", "-nostdin",
+        "-i", str(src),
+        "-ss", f"{max(start, 0.0):.3f}",
+        "-to", f"{end:.3f}",
+        "-c:a", "aac", "-b:a", "192k",
+        str(dst),
+    ]
+    _run(cmd, timeout, f"切配音 {dst.name}")
+
+
 def ffmpeg_make_test_audio(
     dst: Path,
     duration: float,

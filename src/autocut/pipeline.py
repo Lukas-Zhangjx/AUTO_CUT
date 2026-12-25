@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from .analyze import analyze_load_tasks, analyze_merge_ai, analyze_prepare
 from .cache import cache_key, cache_read, cache_write
@@ -654,6 +655,7 @@ def pipeline_voice_reflow(
     project: ProjectPaths,
     cfg: Config,
     render: bool = True,
+    track: Path | None = None,
     on_progress: ProgressFn | None = None,
 ) -> "VoiceReflowResult":
     """按 voice/ 下的真实配音排画面，并可选地直接出片。
@@ -669,6 +671,7 @@ def pipeline_voice_reflow(
         project:     项目路径
         cfg:         全部配置
         render:      True 时排完直接出片
+        track:       整条配音轨；给了就先按停顿切成一段一段写进 voice/
         on_progress: 进度回调
     返回：VoiceReflowResult
     抛出：VoiceError、PipelineError、FFmpegError
@@ -681,6 +684,14 @@ def pipeline_voice_reflow(
         raise PipelineError(f"缺少 {project.analysis_json.name}，请先跑第一步")
     analysis = models_load_json(Analysis, project.analysis_json)
     script = script_load(project)
+
+    if track is not None:
+        from .voice import voice_split_track
+
+        _say(on_progress, f"按停顿把 {track.name} 切成 {len(script.segments)} 段")
+        clips = voice_split_track(project, track, script, cfg)
+        for clip in clips:
+            _say(on_progress, f"  第 {clip.seg_id} 段 {clip.duration:.2f}s")
 
     edl = _voice_base_edl(project, script, analysis, cfg, on_progress=on_progress)
 

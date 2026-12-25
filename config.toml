@@ -81,3 +81,6 @@ model = "claude-sonnet-5-5"
 ambient_duck = -12.0          # 有配音时把原片环境声再压低多少 dB
 max_stretch = 2.5             # 单段画面相对原时长最多伸缩几倍，超了会报出来
 probe_timeout = 60
+silence_db = -30.0            # 整条音轨切分：低于这个响度算静音；切少了就调高
+silence_min = 0.25            # 至少这么长才算一次停顿（秒）；切多了就调大
+split_pad = 0.05              # 每段前后各留一点，别把字头字尾切掉

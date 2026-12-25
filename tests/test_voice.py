@@ -275,3 +275,100 @@ def test_cover_reuses_a_shot_rather_than_leaving_audio_bare(cfg: Config) -> None
     assert covered.segments[1].duration() == pytest.approx(9.0, abs=0.05)
     # 没有空闲镜头，只能复用
     assert len(covered.segments[1].cuts) >= 2
+
+
+# --------------------------------------------------------------------------
+# 整条音轨切分（剪映只能整条导出）
+# --------------------------------------------------------------------------
+
+
+@needs_ffmpeg
+def test_split_whole_track_by_pauses(
+    project: ProjectPaths, cfg: Config, tmp_path: Path
+) -> None:
+    """剪映只能整条导出，得按停顿还原成一段一段。"""
+    from autocut.ffmpeg import ffmpeg_make_test_audio
+    from autocut.voice import voice_split_track
+
+    track = _concat_with_gaps(tmp_path, [1.2, 2.0, 1.5], gap=0.6)
+    script = _script(1.0, 1.0, 1.0)
+
+    clips = voice_split_track(project, track, script, cfg)
+
+    assert [c.seg_id for c in clips] == [1, 2, 3]
+    # 切出来的长度应该接近原始的（前后各留了一点 pad）
+    for clip, want in zip(clips, [1.2, 2.0, 1.5], strict=True):
+        assert clip.duration == pytest.approx(want, abs=0.3)
+    assert all(c.path.is_file() for c in clips)
+
+
+@needs_ffmpeg
+def test_split_count_mismatch_explains_which_knob_to_turn(
+    project: ProjectPaths, cfg: Config, tmp_path: Path
+) -> None:
+    from autocut.voice import voice_split_track
+
+    track = _concat_with_gaps(tmp_path, [1.0, 1.0], gap=0.6)
+    with pytest.raises(VoiceError) as exc:
+        voice_split_track(project, track, _script(1.0, 1.0, 1.0), cfg)
+
+    message = str(exc.value)
+    assert "切出 2 句" in message and "3 段" in message
+    assert "silence_min" in message and "silence_db" in message
+
+
+@needs_ffmpeg
+def test_split_clears_stale_files_first(
+    project: ProjectPaths, cfg: Config, tmp_path: Path
+) -> None:
+    """上次切的残留不能留着，否则 voice_scan 会读到旧的。"""
+    from autocut.ffmpeg import ffmpeg_make_test_audio
+    from autocut.voice import voice_split_track
+
+    ffmpeg_make_test_audio(project.voice / "09.m4a", 1.0)
+    track = _concat_with_gaps(tmp_path, [1.0, 1.0], gap=0.6)
+
+    voice_split_track(project, track, _script(1.0, 1.0), cfg)
+
+    assert not (project.voice / "09.m4a").exists()
+    assert sorted(p.name for p in project.voice.glob("*.m4a")) == ["01.m4a", "02.m4a"]
+
+
+def test_split_missing_track_is_reported(project: ProjectPaths, cfg: Config) -> None:
+    from autocut.voice import voice_split_track
+
+    with pytest.raises(VoiceError, match="找不到音轨"):
+        voice_split_track(project, Path("/nope/whole.m4a"), _script(1.0), cfg)
+
+
+def _concat_with_gaps(tmp_path: Path, durations: list[float], gap: float) -> Path:
+    """拼一条「整条导出」的音轨：几句话中间夹静音。"""
+    import subprocess
+
+    parts: list[Path] = []
+    for i, d in enumerate(durations, start=1):
+        voice = tmp_path / f"u{i}.wav"
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+             "-i", f"sine=frequency={200 + i * 70}:duration={d}", "-ar", "48000", str(voice)],
+            check=True,
+        )
+        parts.append(voice)
+        if i < len(durations):
+            silence = tmp_path / f"g{i}.wav"
+            subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                 "-i", f"anullsrc=r=48000:cl=mono:d={gap}", str(silence)],
+                check=True,
+            )
+            parts.append(silence)
+
+    listing = tmp_path / "list.txt"
+    listing.write_text("".join(f"file '{p}'\n" for p in parts), encoding="utf-8")
+    out = tmp_path / "whole.m4a"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
+         "-i", str(listing), "-c:a", "aac", str(out)],
+        check=True,
+    )
+    return out

@@ -95,6 +95,10 @@ class VoiceConfig:
     ambient_duck: float = -12.0   # 有配音时环境声再压低多少 dB
     max_stretch: float = 2.5      # 单段画面相对原时长最多伸缩几倍，超了就报出来
     probe_timeout: int = 60
+    # 整条音轨切分：剪映只能整条导出，按停顿还原成一段一段
+    silence_db: float = -30.0     # 低于这个响度算静音；切少了就调高
+    silence_min: float = 0.25     # 至少这么长才算停顿（秒）；切多了就调大
+    split_pad: float = 0.05       # 每段前后各留一点，别把字头字尾切掉
 
 
 @dataclass(frozen=True)

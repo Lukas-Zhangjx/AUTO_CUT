@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import Config
-from .ffmpeg import ffmpeg_probe_duration
+from .ffmpeg import ffmpeg_cut_audio, ffmpeg_detect_silence, ffmpeg_probe_duration
 from .models import Analysis, Cut, Edl, EdlSegment, Script, ScriptSegment, Shot
 from .paths import AUDIO_SUFFIXES, ProjectPaths
 from .plan import plan_autofix, plan_validate
@@ -105,6 +105,104 @@ def voice_scan(project: ProjectPaths, cfg: Config) -> list[VoiceClip]:
         path = found[seg_id]
         duration = ffmpeg_probe_duration(path, cfg.voice.probe_timeout)
         clips.append(VoiceClip(seg_id=seg_id, path=path, duration=round(duration, 3)))
+    return clips
+
+
+def voice_utterances(
+    track: Path,
+    cfg: Config,
+    expected: int | None = None,
+) -> list[tuple[float, float]]:
+    """把整条配音轨按停顿切成一句一句。
+
+    不能按字幕时间码切：剪映这类工具按自然语速朗读，每句的实际长度和我们给的
+    时间码对不上，照时间码切会把话截断。所以按静音找真实边界。
+
+    参数：
+        track:    整条配音轨
+        cfg:      全部配置
+        expected: 期望切出几句；给了就在数量对不上时抛错，消息里带调参建议
+    返回：[(起点, 终点), ...]，每段是一句话
+    抛出：VoiceError（一句都没找到，或数量和期望对不上）、FFmpegError
+    """
+    total = ffmpeg_probe_duration(track, cfg.voice.probe_timeout)
+    silences = ffmpeg_detect_silence(
+        track,
+        noise_db=cfg.voice.silence_db,
+        min_silence=cfg.voice.silence_min,
+        timeout=cfg.voice.probe_timeout * 5,
+    )
+
+    # 静音段之间的部分就是说话的部分
+    spans: list[tuple[float, float]] = []
+    cursor = 0.0
+    for lo, hi in silences:
+        if lo - cursor > 0.05:
+            spans.append((round(cursor, 3), round(lo, 3)))
+        cursor = max(cursor, hi)
+    if total - cursor > 0.05:
+        spans.append((round(cursor, 3), round(total, 3)))
+
+    if not spans:
+        raise VoiceError(
+            f"{track.name} 里没检测到说话的部分。可能整条都太安静，"
+            f"把 config.toml 的 [voice] silence_db 调低一点（现在 {cfg.voice.silence_db}）"
+        )
+
+    if expected is not None and len(spans) != expected:
+        raise VoiceError(
+            f"{track.name} 切出 {len(spans)} 句，但稿子有 {expected} 段，对不上。\n"
+            f"调 config.toml 的 [voice]：切多了就把 silence_min 调大"
+            f"（现在 {cfg.voice.silence_min}s，句内换气被当成了停顿）；"
+            f"切少了就把 silence_db 调高"
+            f"（现在 {cfg.voice.silence_db}dB，句间停顿太轻没被认出来）。\n"
+            f"或者直接按段号手工切成 01.m4a、02.m4a 放进 voice/。"
+        )
+    return spans
+
+
+def voice_split_track(
+    project: ProjectPaths,
+    track: Path,
+    script: Script,
+    cfg: Config,
+) -> list[VoiceClip]:
+    """把整条配音轨切成按段号命名的文件，写进 voice/。
+
+    剪映只能整条导出音轨，这个函数把它还原成一段一段，
+    后面就和自己按段录音完全一样了。
+
+    参数：
+        project: 项目路径
+        track:   整条配音轨
+        script:  口播稿，段数要和切出来的句数一致
+        cfg:     全部配置
+    返回：切好的 VoiceClip 列表
+    抛出：VoiceError、FFmpegError
+    """
+    if not track.is_file():
+        raise VoiceError(f"找不到音轨文件：{track}")
+
+    spans = voice_utterances(track, cfg, expected=len(script.segments))
+
+    project.voice.mkdir(parents=True, exist_ok=True)
+    for old in project.voice.iterdir():
+        if old.is_file() and old.suffix.lower() in AUDIO_SUFFIXES:
+            old.unlink()
+
+    clips: list[VoiceClip] = []
+    for seg, (start, end) in zip(script.segments, spans, strict=True):
+        dst = project.voice / f"{seg.seg_id:02d}.m4a"
+        # 前后各留一点，避免把字头字尾切掉
+        pad = cfg.voice.split_pad
+        ffmpeg_cut_audio(track, dst, max(start - pad, 0.0), end + pad)
+        clips.append(
+            VoiceClip(
+                seg_id=seg.seg_id,
+                path=dst,
+                duration=round(ffmpeg_probe_duration(dst, cfg.voice.probe_timeout), 3),
+            )
+        )
     return clips
 
 
