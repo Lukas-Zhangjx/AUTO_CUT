@@ -34,6 +34,9 @@ autocut doctor                   # 检查环境
 
 有 uv 的话 `uv venv --python 3.12 && uv pip install -e .` 等价，快一些。
 
+`projects/` 和 `.env` 都不进 git，所以新克隆下来是空的——素材和 API key 要自己放。
+不确定装好没有就跑 `autocut doctor`，它会逐项告诉你缺什么。
+
 旧版 macOS 上 `brew install ffmpeg` 可能卡在依赖下载失败（典型报错是某个依赖
 「下载失败 / 404」，实际是系统根证书过期、验不过镜像的证书链），加上 Homebrew
 自带的根证书重试即可：
