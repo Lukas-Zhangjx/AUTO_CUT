@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from .analyze import analyze_load_tasks, analyze_merge_ai, analyze_prepare
 from .cache import cache_key, cache_read, cache_write
@@ -605,6 +606,111 @@ def pipeline_make_video(
     )
 
 
+def _voice_base_edl(
+    project: ProjectPaths,
+    script: Script,
+    analysis: Analysis,
+    cfg: Config,
+    on_progress: ProgressFn | None = None,
+) -> Edl:
+    """拿到一版可供配音重排的 EDL。
+
+    已经排过片就用现成的（保住用户审过的画面选择）；没排过就现排一版——
+    而且是拿**真实配音时长**当目标排，不是先按估算排完再拉伸。
+
+    参数：
+        project:     项目路径
+        script:      口播稿
+        analysis:    镜头清单
+        cfg:         全部配置
+        on_progress: 进度回调
+    返回：Edl
+    抛出：VoiceError、PipelineError、LlmError
+    """
+    from .plan import plan_load
+    from .voice import voice_apply_durations, voice_scan
+
+    if project.edl_json.is_file():
+        return plan_load(project)
+
+    _say(on_progress, "还没排过片，直接按配音时长排一版")
+    clips = voice_scan(project, cfg)
+    with_real_durations, _ = voice_apply_durations(script, clips)
+    # 先把真实时长落盘，排片才会照着它排
+    script_save(with_real_durations, project.script_json)
+
+    if cfg.run.mode == "api":
+        edl, _, _ = pipeline_plan_api(project, cfg, on_progress=on_progress)
+        return edl
+
+    # Agent 模式下 edl.json 本该由 Claude Code 写；这里给个本地贪心的底，
+    # 保证「定稿 → 出音频 → 出片」这条路不用先跑一遍出片也能走通
+    _say(on_progress, "本地贪心排片")
+    edl = plan_draft(with_real_durations, analysis, cfg)
+    plan_save(edl, project.edl_json)
+    return edl
+
+
+def pipeline_voice_reflow(
+    project: ProjectPaths,
+    cfg: Config,
+    render: bool = True,
+    track: Path | None = None,
+    on_progress: ProgressFn | None = None,
+) -> "VoiceReflowResult":
+    """按 voice/ 下的真实配音排画面，并可选地直接出片。
+
+    这是「画面迁就声音」那条路：录好的音或 TTS 生成的音有多长，
+    对应那段画面就剪多长，所以声画严丝合缝。
+
+    **还没排过片也能直接跑**：这时会拿真实配音时长当目标现排一版，
+    而不是先按估算排一版再拉伸。定了稿就去出音频的话，走这条更省事也更准
+    —— 中间那版按估算排的画面反正要被重排，排了是白排。
+
+    参数：
+        project:     项目路径
+        cfg:         全部配置
+        render:      True 时排完直接出片
+        track:       整条配音轨；给了就先按停顿切成一段一段写进 voice/
+        on_progress: 进度回调
+    返回：VoiceReflowResult
+    抛出：VoiceError、PipelineError、FFmpegError
+    """
+    from .models import Analysis, models_load_json
+    from .render import render_run
+    from .voice import voice_reflow, voice_save, voice_scan, voice_track_paths
+
+    if not project.analysis_json.is_file():
+        raise PipelineError(f"缺少 {project.analysis_json.name}，请先跑第一步")
+    analysis = models_load_json(Analysis, project.analysis_json)
+    script = script_load(project)
+
+    if track is not None:
+        from .voice import voice_split_track
+
+        _say(on_progress, f"按停顿把 {track.name} 切成 {len(script.segments)} 段")
+        clips = voice_split_track(project, track, script, cfg)
+        for clip in clips:
+            _say(on_progress, f"  第 {clip.seg_id} 段 {clip.duration:.2f}s")
+
+    edl = _voice_base_edl(project, script, analysis, cfg, on_progress=on_progress)
+
+    _say(on_progress, "读配音时长并重排画面")
+    result = voice_reflow(project, script, edl, analysis, cfg)
+    voice_save(project, result)
+
+    if render:
+        paths = voice_track_paths(result, result.script)
+        if paths is None:
+            _say(on_progress, "有段落缺配音，这次不混配音轨")
+        _say(on_progress, "出片")
+        render_run(
+            project, cfg, on_progress=on_progress, sync_script=False, voice_paths=paths
+        )
+
+    return result
+
+
 def pipeline_run(
     project: ProjectPaths,
     cfg: Config,
@@ -671,6 +777,7 @@ __all__ = [
     "VideoPhaseResult",
     "pipeline_make_video",
     "pipeline_sync_script",
+    "pipeline_voice_reflow",
     "pipeline_write_script",
     "RunResult",
     "pipeline_analyze_api",

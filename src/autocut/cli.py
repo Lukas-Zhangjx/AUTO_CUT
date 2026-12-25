@@ -515,6 +515,52 @@ def cmd_run(
 # --------------------------------------------------------------------------
 
 
+@app.command("voice")
+def cmd_voice(
+    project_name: str = _PROJECT_ARG,
+    track: str | None = typer.Option(
+        None, "--track", help="整条配音轨；剪映只能整条导出时用它，会按停顿自动切开"
+    ),
+    no_render: bool = typer.Option(False, "--no-render", help="只重排，不出片"),
+    subs: str | None = typer.Option(None, "--subs", help="字幕：burn | none"),
+) -> None:
+    """按真实配音重排画面并出片。
+
+    把配音按段号放进项目的 voice/ 目录（01.m4a、02.m4a……），
+    段号对应 review/script.md 里的段号。画面会按每段配音的真实长度重剪。
+
+    只有整条音轨的话用 --track 指过去，会按停顿自动切成一段一段。
+    """
+    from pathlib import Path as _Path
+    from .pipeline import pipeline_voice_reflow
+
+    if subs is not None and subs not in ("burn", "none"):
+        _fail("--subs 只能是 burn 或 none")
+        return
+
+    project, cfg = _load(project_name, subtitles=subs)
+    try:
+        result = pipeline_voice_reflow(
+            project,
+            cfg,
+            render=not no_render,
+            track=_Path(track).expanduser() if track else None,
+            on_progress=_progress,
+        )
+    except (FFmpegError, RuntimeError) as exc:
+        _fail(str(exc))
+        return
+
+    console.print(
+        f"\n[green]配音对齐完成[/green] {len(result.clips)} 段配音，"
+        f"共 {result.total_duration():.1f}s"
+    )
+    if not no_render:
+        console.print(f"  成片：{project.out_video}")
+    console.print(f"  字幕已按真实配音时长重排：{project.out_srt}")
+    _print_warnings(result.warnings)
+
+
 @app.command("schema")
 def cmd_schema(
     name: str = typer.Argument(..., help="analysis | script | edl | task | ingest"),

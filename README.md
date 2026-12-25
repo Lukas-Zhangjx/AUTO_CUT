@@ -34,6 +34,9 @@ autocut doctor                   # 检查环境
 
 有 uv 的话 `uv venv --python 3.12 && uv pip install -e .` 等价，快一些。
 
+`projects/` 和 `.env` 都不进 git，所以新克隆下来是空的——素材和 API key 要自己放。
+不确定装好没有就跑 `autocut doctor`，它会逐项告诉你缺什么。
+
 旧版 macOS 上 `brew install ffmpeg` 可能卡在依赖下载失败（典型报错是某个依赖
 「下载失败 / 404」，实际是系统根证书过期、验不过镜像的证书链），加上 Homebrew
 自带的根证书重试即可：
@@ -122,6 +125,54 @@ Agent 模式下就跟 Claude 说「出片」。
 
 只想回填不想出片，用 `autocut sync <项目>`。
 
+### 4. 第三步（可选）：配音对齐
+
+**要配音的话，第二步可以跳过**——按估算排的那版画面反正要被重排，排了是白排。
+定完稿直接去出音频，放进 `voice/`，然后：
+
+```bash
+autocut voice 2026-12-supermarkt
+```
+
+**画面会按每段配音的真实长度重剪**，字幕时间码也跟着走。自己录音和用 TTS
+（剪映、火山引擎之类）走的是同一条路，区别只在音频哪来的。
+
+```
+projects/2026-12-supermarkt/voice/
+├── 01.m4a      # 段号对应 review/script.md 里的 [1]
+├── 02.m4a
+└── ...
+```
+
+文件名带段号就行，`01.m4a`、`1.wav`、`seg_03.mp3` 都认，支持 m4a/mp3/wav/aac/flac。
+
+**剪映只能整条导出音轨**，那就把整条给它，`--track` 会按停顿自动切开：
+
+```bash
+autocut voice 2026-12-supermarkt --track ~/Downloads/配音.m4a
+```
+
+注意不能按字幕时间码切——剪映按自然语速朗读，每句的实际长度和字幕时间码对不上，
+照时间码切会把话截断。所以是靠检测句间停顿找真实边界。切出来的句数和稿子段数
+对不上时会报错，并告诉你调哪个参数：切多了（句内换气被当成停顿）把
+`[voice] silence_min` 调大，切少了（句间停顿太轻）把 `silence_db` 调高。
+
+为什么需要这一步：流水线按每秒 4 个汉字估时长，真念起来一定不是这个数。
+剪映这类工具**不会**把语音拉伸去填满字幕格子——它按自然语速念，生成多长就是多长。
+所以声画必然越走越偏，除非反过来让画面迁就声音。
+
+所以要配音时的流程是：
+
+```bash
+autocut script 2026-12-supermarkt --provider gemini   # 出稿，讨论定稿
+# 拿定稿去剪映/火山引擎出音频，按段号放进 voice/
+autocut voice 2026-12-supermarkt                      # 直接按真实时长排片 + 出片
+```
+
+某段配音比画面长时，三级兜底：先把这段画面放宽到镜头全长（吃掉 `usable` 掐掉的
+保守部分），还不够就从没用过的镜头补一个，再不够就复用已用过的镜头——复用不理想，
+但比成片末尾有声无画强。素材实在撑不住会明确告诉你是哪几段。
+
 ## 命令
 
 | 命令 | 作用 |
@@ -132,6 +183,7 @@ Agent 模式下就跟 Claude 说「出片」。
 | `autocut script <项目>` | **第一步**：出脚本，停下来等你改 |
 | `autocut video <项目>` | **第二步**：按（改过的）脚本排片并出片 |
 | `autocut sync <项目>` | 把 review/script.md 的改动回填进 work/script.json |
+| `autocut voice <项目>` | 按 voice/ 下的真实配音重排画面并出片 |
 | `autocut run <项目>` | 不分阶段，一口气跑到审稿（旧的一体式流程） |
 | `autocut render <项目> [--subs burn\|none]` | 读取修改后的文稿和 EDL，出成片 |
 | `autocut plan <项目> [--only 3]` | 重排全部或某一段的画面 |
@@ -178,6 +230,7 @@ projects/2026-12-supermarkt/
 ├── clips/
 ├── cache/        # proxy/、frames/、分析缓存
 ├── work/         # ingest.json、analysis.json、script.json、edl.json、tasks/
+├── voice/        # 配音，按段号命名：01.m4a、02.m4a……（可选）
 ├── review/       # script.md、plan.md、preview.mp4
 ├── logs/         # usage.jsonl（API 模式的 token 用量）
 └── output/       # rough_cut.mp4、script.md、script.srt、edl.json
@@ -220,8 +273,8 @@ Gemini 免费档的数据可能被 Google 用于改进产品，免费额度也�
 
 ## 还没有的
 
-配音（TTS 或声音克隆）、BGM 卡点、图形界面。v1 已经把文稿按段落对齐到画面，
-之后自己录音回填或接 TTS 都能直接接上。
+调用 TTS 生成配音（现在要你自己把音频放进 `voice/`，程序不替你生成）、
+BGM 卡点、图形界面。
 
 ## 开发
 

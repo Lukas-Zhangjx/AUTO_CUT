@@ -12,7 +12,11 @@ dependencies = [
     "scenedetect>=0.6.4",
     # scenedetect 硬依赖 opencv-python（非 headless），这里跟着用同一个包，
     # 否则 opencv-python 和 opencv-python-headless 会同时装上、都提供 cv2 模块
-    "opencv-python>=4.9",
+    # 上限卡在 4.11：OpenCV 的 macOS Intel 预编译包带最低系统版本要求，
+    # 4.11/4.12 要 macOS 13+，4.13+ 要 macOS 14+。不卡上限的话 pip 会挑最新版，
+    # 在老一点的 Intel Mac 上找不到能用的包就从源码编，实测要半小时以上。
+    # 4.10.0.84 的包是 macosx_12_0_x86_64 / macosx_11_0_arm64，覆盖面最广。
+    "opencv-python>=4.9,<4.11",
     "numpy>=1.26",
 ]
 

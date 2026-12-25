@@ -154,6 +154,7 @@ def render_run(
     cfg: Config,
     on_progress: ProgressFn | None = None,
     sync_script: bool = True,
+    voice_paths: list[Path] | None = None,
 ) -> RenderResult:
     """出成片。
 
@@ -163,6 +164,8 @@ def render_run(
         on_progress: 进度回调
         sync_script: 是否回填 review/script.md。两阶段流程里 pipeline 已经
                      在排片前回填过了，这里再做一次只是重复，传 False 跳过
+        voice_paths: 按段落顺序排好的配音文件；给了就混进成片，原声压到它下面。
+                     调用方要先用 voice 模块把画面按配音时长重排过
     返回：RenderResult
     抛出：RenderError、FFmpegError
     """
@@ -201,13 +204,16 @@ def render_run(
     ass_path = render_write_burn_subtitles(project, script, edl, cfg)
 
     if on_progress is not None:
-        on_progress(f"FFmpeg 出片（字幕：{cfg.render.subtitles}）")
+        voiced = f"，配音 {len(voice_paths)} 段" if voice_paths else ""
+        on_progress(f"FFmpeg 出片（字幕：{cfg.render.subtitles}{voiced}）")
     ffmpeg_render_edl(
         edl=edl,
         proxy_of_shot=ingest_proxy_map(project, analysis),
         dst=project.out_video,
         cfg=cfg.render,
         ass_path=ass_path,
+        voice_paths=voice_paths,
+        ambient_duck=cfg.voice.ambient_duck,
     )
 
     if on_progress is not None:
